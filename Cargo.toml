@@ -1,0 +1,13 @@
+[workspace]
+resolver = "2"
+members = ["crates/dfpt-backend", "crates/dfpt-egglog", "crates/dfpt-cuda"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[workspace.dependencies]
+blake3 = "1"
+thiserror = "2"
+cc = "1"

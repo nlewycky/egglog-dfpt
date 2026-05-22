@@ -1,0 +1,12 @@
+[package]
+name = "dfpt-cuda"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "GPU (cuBLAS) backend for the DFPT kernels — a second Backend impl behind the same numerical boundary (D7)."
+
+[build-dependencies]
+cc.workspace = true
+
+[dev-dependencies]
+dfpt-backend = { path = "../dfpt-backend" }

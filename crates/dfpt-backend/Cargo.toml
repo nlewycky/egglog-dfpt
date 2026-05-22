@@ -1,0 +1,13 @@
+[package]
+name = "dfpt-backend"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Numerical DFPT kernel backend (Eigen/C++ via FFI) behind an engine-agnostic Backend trait."
+
+[dependencies]
+blake3.workspace = true
+thiserror.workspace = true
+
+[build-dependencies]
+cc.workspace = true

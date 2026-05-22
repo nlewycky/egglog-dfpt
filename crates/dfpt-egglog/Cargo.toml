@@ -1,0 +1,10 @@
+[package]
+name = "dfpt-egglog"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "egglog binding for the DFPT numerical kernel backend: handles as a base sort, kernels as primitives, predicate facts (D1b)."
+
+[dependencies]
+dfpt-backend = { path = "../dfpt-backend" }
+egglog = { path = "/home/nicholas/egglog", default-features = false }
