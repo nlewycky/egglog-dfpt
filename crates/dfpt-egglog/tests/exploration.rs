@@ -91,9 +91,12 @@ fn probe_proof_object_branching() {
 
     let proof = b.proof_object(g.id()).expect("vertex proof");
     eprintln!("[proof] e-ph vertex tree:\n{}", proof.render());
-    eprintln!("[proof] because-chain: {}", proof.because_chain());
+    let chain = proof.because_chain();
+    eprintln!("[proof] because-chain: {chain}");
     eprintln!("[proof] root children: {} (psi_out, dV, psi_in branches)", proof.children.len());
     assert_eq!(proof.children.len(), 3, "vertex has three operand branches");
+    // The chain now covers ALL branches (no silent drop): the dV branch is present.
+    assert!(chain.contains("diag ="), "because-chain must include the dV branch, not just psi_out");
 }
 
 // ---- Probe 4: cache behavior under a realistic shared-subsolve workload ----

@@ -193,10 +193,26 @@ plan calls it "off-the-shelf," but a working screening demo needs it.
   succeeding candidate is shrunk on the counterexample; sound clauses prune
   permanently (the §6 soundness obligation).
 - **F3 — an end-to-end screening run** over a small material space.
+- **F4 — salience-ranked narration & extraction** *(a focusing heuristic, deferred
+  behind correctness)*. Today the proof object's `because_chain` narrates **every**
+  operand branch — complete and correct, but verbose; and `explain_conflict` builds
+  a minimal core over the *complete* derivation. On a large search you want to focus:
+  a single "because X dominates" chain for humans, and the **most economical**
+  refuting derivation for the lemma (D5b: "cost = distinct frontier variables
+  touched"). That needs a salience metric — for a `weighted_reduce` node the largest
+  `weight × |term|` is well-defined; for a general operator it needs a sensitivity
+  the system does not track. **This is a performance / attention optimization with a
+  correctness cost**: it trades completeness for brevity and speed, so it lands only
+  *after* the complete path is correct, and a salient choice must **never** drop a
+  branch that changes a lemma's truth (sound lemmas stay defined over the complete
+  core; salience only reorders/prunes the *narration* and the *search*, not the
+  certificate). Revisit when verbosity or extraction cost is a *measured* problem on
+  a real-scale sweep — not before.
 
 **Test.** Search completeness vs brute force; no sound clause ever over-prunes; a
 conjectural over-prune is detected and refined; clause-learning reduces solve count
-vs naive enumeration (the payoff).
+vs naive enumeration (the payoff). For F4: a salience-focused chain/derivation must
+agree with the complete one on every *sound* lemma's validity region.
 
 **Risk/seq.** Low (off-the-shelf CDCL); the value is the integration demo. Depends
 on D-B for *sound* Eliashberg clauses (without it, anything through Eliashberg is
@@ -224,3 +240,9 @@ the real CPU backend; then D-B and D-C for soundness and realism.
 - Reverse-edge provenance index (D6) — only if symbolic re-derivation is a
   *measured* bottleneck.
 - Distributed / MPI tensors — until a single-GPU real system is validated.
+- **Salience-ranked explanation / search focusing (D-F4)** — a focusing heuristic
+  that trades a little completeness for brevity and speed. Correctness first: the
+  current `because_chain` narrates every branch and lemmas are minimal over the
+  complete core. Rank-and-prune only when verbosity or extraction cost is a
+  *measured* problem on a large hard sweep, and never let salience drop a branch
+  that changes a lemma's truth. (Noted now so the tradeoff isn't forgotten at scale.)

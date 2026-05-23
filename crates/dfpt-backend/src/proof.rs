@@ -88,22 +88,35 @@ impl ProofNode {
         }
     }
 
-    /// Human "because" chain following the dominant (first) operand at each level —
-    /// the linearization in D5's "Tc < 40 because λ = … because …" example.
+    /// Human "because" chain (D5's "Tc < 40 because λ = … because …" view). A node
+    /// with one operand reads as a linear chain; a node with several reads as
+    /// `X because (A …, and B …, and C …)` — covering **every** branch rather than
+    /// silently following one (which would misrepresent a multi-operand derivation).
+    /// Note: this is the *complete* narration, not a salience-ranked one — choosing a
+    /// single "most responsible" branch is a focusing heuristic (with a correctness
+    /// cost) deferred to the deepening plan; correctness/completeness comes first.
     pub fn because_chain(&self) -> String {
-        let mut parts = Vec::new();
-        let mut node = self;
-        loop {
-            let mut p = format!("{} = {:.2}", node.name(), node.value.real);
-            if let Some(r) = node.certificate.regime {
-                p.push_str(if r.is_sound() { " (sound)" } else { " (conjectural)" });
+        let mut s = self.head();
+        match self.children.as_slice() {
+            [] => {}
+            [c] => {
+                s.push_str(" because ");
+                s.push_str(&c.because_chain());
             }
-            parts.push(p);
-            match node.children.first() {
-                Some(c) => node = c,
-                None => break,
+            cs => {
+                let inner: Vec<String> = cs.iter().map(|c| c.because_chain()).collect();
+                s.push_str(&format!(" because ({})", inner.join(", and ")));
             }
         }
-        parts.join(" because ")
+        s
+    }
+
+    /// The node's own term: `name = value` plus the regime tag, if any.
+    fn head(&self) -> String {
+        let mut p = format!("{} = {:.2}", self.name(), self.value.real);
+        if let Some(r) = self.certificate.regime {
+            p.push_str(if r.is_sound() { " (sound)" } else { " (conjectural)" });
+        }
+        p
     }
 }

@@ -42,6 +42,26 @@ fn proof_object_renders_because_chain_and_tree() {
 }
 
 #[test]
+fn because_chain_covers_every_branch() {
+    // A multi-operand node (the e-ph vertex: psi_out, dV, psi_in) must narrate ALL
+    // branches, not silently follow one. Linear sub-chains stay linear.
+    let mut b = CpuBackend::new();
+    let h = b.dense("H", 3, 3, &[0.0, 1.0, 0.0, 1.0, 0.5, 1.0, 0.0, 1.0, 1.0]).unwrap();
+    let (psi, _) = b.eig_state(&h, 0).unwrap();
+    let dv = b.dense("dV", 3, 3, &[1.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 3.0]).unwrap();
+    b.register_named("dV", &dv); // a named input leaf -> shows its label in the chain
+    let g = b.eph_vertex(&psi, &dv, &psi).unwrap();
+
+    let chain = b.proof_object(g.id()).unwrap().because_chain();
+    // The three operand branches are all present, grouped as "because (... and ...)".
+    assert!(chain.starts_with("eph_vertex ="), "{chain}");
+    assert!(chain.contains(" because ("), "branch group must be parenthesized: {chain}");
+    assert_eq!(chain.matches(", and ").count(), 2, "three operands -> two separators: {chain}");
+    assert!(chain.contains("eig_state ="), "the wavefunction branch must appear: {chain}");
+    assert!(chain.contains("dV ="), "the potential branch must appear: {chain}");
+}
+
+#[test]
 fn proof_object_is_well_formed() {
     let mut b = CpuBackend::new();
     let (tc_id, _) = build_tc(&mut b);
