@@ -42,7 +42,11 @@ int dfpt_lu_solve(void* arena, uint64_t id, uint64_t a, uint64_t b) {
   if (!ma || !mb) return DFPT_MISSING_OPERAND;
   if (ma->rows() != ma->cols()) return DFPT_BAD_SHAPE;
   if (ma->rows() != mb->rows()) return DFPT_DIM_MISMATCH;
-  Eigen::PartialPivLU<Mat> lu(*ma);
+  // PartialPivLU assumes an invertible matrix and silently returns inf/NaN on a
+  // singular system; use the rank-revealing FullPivLU and reject singular inputs
+  // (mirrors dfpt_inverse) so a degenerate solve is an error, not silent garbage.
+  Eigen::FullPivLU<Mat> lu(*ma);
+  if (!lu.isInvertible()) return DFPT_SINGULAR;
   ar->put(id, lu.solve(*mb));
   return DFPT_OK;
 }

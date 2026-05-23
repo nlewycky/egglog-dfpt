@@ -63,16 +63,12 @@ fn probe_robustness_bad_inputs() {
     let (_x, rep) = b.solve_linear_scf(&ah, &uh, &vh, ScfOpts { max_iter: 50, ..Default::default() }).unwrap();
     eprintln!("[robust] scf(|aU|=1.8) converged?  -> {} (iters {})", rep.converged(), rep.iterations);
 
-    // The interesting one: PartialPivLU does NOT detect a singular system.
+    // Singular system: now rejected (FullPivLU rank check), not a silent inf/NaN.
     let sing = b.dense("Asing", 2, 2, &[1.0, 1.0, 1.0, 1.0]).unwrap();
     let rhs = b.dense("rhs", 2, 1, &[1.0, 2.0]).unwrap();
-    match b.lu_solve(&sing, &rhs) {
-        Ok(x) => {
-            let s = b.value_of(&x);
-            eprintln!("[robust] lu_solve(singular)        -> Ok, x=({}, norm {}) [no singularity check!]", s.real, s.norm);
-        }
-        Err(e) => eprintln!("[robust] lu_solve(singular)        -> Err({e})"),
-    }
+    let lu = b.lu_solve(&sing, &rhs);
+    eprintln!("[robust] lu_solve(singular)        -> {:?}", lu.as_ref().map(|h| h.id()));
+    assert!(lu.is_err(), "lu_solve must reject a singular system");
     eprintln!("[robust] survived all bad inputs without panic");
 }
 

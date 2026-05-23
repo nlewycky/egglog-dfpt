@@ -59,6 +59,15 @@ fn dense_matmul_and_solve() {
 }
 
 #[test]
+fn lu_solve_rejects_singular_system() {
+    // A singular A must be a reported error, never a silent inf/NaN solution.
+    let mut b = CpuBackend::new();
+    let singular = b.dense("Asing", 2, 2, &[1.0, 1.0, 1.0, 1.0]).unwrap();
+    let rhs = b.dense("rhs", 2, 1, &[1.0, 2.0]).unwrap();
+    assert!(b.lu_solve(&singular, &rhs).is_err(), "singular solve must error, not return garbage");
+}
+
+#[test]
 fn inverse_times_self_is_identity() {
     let mut b = CpuBackend::new();
     let a = b.dense("M", 2, 2, &[4.0, 7.0, 2.0, 6.0]).unwrap();
