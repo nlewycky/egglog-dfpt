@@ -11,10 +11,12 @@
 //! except as a [`ScalarSummary`].
 
 mod ffi;
+mod proof;
 mod store;
 mod types;
 
 pub use ffi::{ScalarSummary, SolveReport, SpectralReport};
+pub use proof::{Certificate, ProofNode};
 pub use store::CpuBackend;
 pub use types::{Handle, Kind, Level};
 
@@ -29,6 +31,29 @@ impl SpectralReport {
     /// The certified eigenvalue-inclusion radius, if produced.
     pub fn inclusion(&self) -> Option<f64> {
         (self.bound >= 0.0).then_some(self.bound)
+    }
+}
+
+/// Which `tc` derivation produced a value, hence the strongest D5b clause class it
+/// can carry (Phase 7 regime tagging). Recorded in provenance per `tc` handle.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TcRegime {
+    /// Allen-Dynes in its monotone regime (`Tc(λ)` strictly increasing where the
+    /// denominator is positive): `Tc < Tc*` soundly implies `λ < λ*` via the
+    /// monotone inversion — a **sound** clause (D5b).
+    AllenDynesMonotone,
+    /// Allen-Dynes where the formula is not valid/monotone (denominator ≤ 0):
+    /// only **conjectural** clauses.
+    NonMonotone,
+    /// A full numerical Eliashberg eigenvalue solve: non-monotone, so
+    /// **conjectural** unless backed by a residual/eigenvalue enclosure (D5b).
+    EliashbergNumerical,
+}
+
+impl TcRegime {
+    /// Whether this regime can carry a *sound* (permanently pruning) D5b clause.
+    pub fn is_sound(&self) -> bool {
+        matches!(self, TcRegime::AllenDynesMonotone)
     }
 }
 
@@ -163,6 +188,9 @@ pub trait Backend {
     /// Weighted sum `Σ_i wᵢ·termᵢ` over the irreducible set (Phase 5). Weight-
     /// generic: all weights 1 over the full mesh is the naive-sum oracle.
     fn weighted_reduce(&mut self, terms: &[(f64, Handle)]) -> Result<Handle>;
+    /// Diagonal matrix from a column vector: the local potential operator
+    /// `ΔV = diag(Δv)` from a DFPT response (Phase 6).
+    fn diag(&mut self, x: &Handle) -> Result<Handle>;
     /// Horizontally stack column vectors into a matrix (Phase 4b symmetrization:
     /// assemble per-perturbation response columns into the full response).
     fn hstack(&mut self, cols: &[Handle]) -> Result<Handle>;
@@ -178,6 +206,16 @@ pub trait Backend {
     /// Allen-Dynes `Tc(λ, μ*, ω_log)` as a scalar handle. Analytic and monotone
     /// in λ in the weak/intermediate regime — the sound-clause path (D5b).
     fn allen_dynes(&mut self, lambda: f64, mu_star: f64, omega_log: f64) -> Result<Handle>;
+    /// `|g|²` of a scalar e-ph vertex (Phase 6 output) as a scalar handle.
+    fn abs2(&mut self, g: &Handle) -> Result<Handle>;
+    /// Electron-phonon coupling `λ = Σ_i wᵢ |gᵢ|²` from the e-ph vertices and their
+    /// phonon-frequency weights `wᵢ = 2/ω_i` (Phase 7). A scalar handle; the float
+    /// stays in the backend (D1b).
+    fn lambda_eph(&mut self, terms: &[(f64, Handle)]) -> Result<Handle>;
+    /// Allen-Dynes `Tc` taking `λ` as a **handle** (the backend-computed coupling),
+    /// keeping it opaque to egglog (D1b). Records the [`TcRegime`] of the result so
+    /// D5b knows the clause class it can support (Phase 7).
+    fn allen_dynes_h(&mut self, lambda: &Handle, mu_star: f64, omega_log: f64) -> Result<Handle>;
     /// Largest eigenvalue of a Hermitian Eliashberg kernel + a residual-based
     /// eigenvalue-**inclusion** certificate (D5b). Returns the eigenvector handle
     /// and the [`SpectralReport`] (`value` = eigenvalue, `bound` = inclusion radius).

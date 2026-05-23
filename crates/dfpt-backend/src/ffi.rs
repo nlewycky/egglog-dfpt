@@ -100,6 +100,7 @@ extern "C" {
         g0: c_int,
     ) -> c_int;
     pub fn dfpt_eig_state(arena: *mut c_void, id: u64, h: u64, band: i64) -> SpectralReport;
+    pub fn dfpt_diag(arena: *mut c_void, id: u64, x: u64) -> c_int;
     pub fn dfpt_hstack(arena: *mut c_void, id: u64, handles: *const u64, n: usize) -> c_int;
     pub fn dfpt_block_offdiag_norm(
         arena: *mut c_void,
@@ -126,6 +127,14 @@ extern "C" {
         arena: *mut c_void,
         id: u64,
         lambda: f64,
+        mu_star: f64,
+        omega_log: f64,
+    ) -> c_int;
+    pub fn dfpt_abs2(arena: *mut c_void, id: u64, g: u64) -> c_int;
+    pub fn dfpt_allen_dynes_h(
+        arena: *mut c_void,
+        id: u64,
+        lambda_id: u64,
         mu_star: f64,
         omega_log: f64,
     ) -> c_int;

@@ -36,6 +36,18 @@ int dfpt_hstack(void* arena, uint64_t id, const uint64_t* handles, size_t n) {
   return DFPT_OK;
 }
 
+int dfpt_diag(void* arena, uint64_t id, uint64_t x) {
+  Arena* ar = static_cast<Arena*>(arena);
+  Mat* v = ar->get(x);
+  if (!v) return DFPT_MISSING_OPERAND;
+  if (v->cols() != 1) return DFPT_BAD_SHAPE;  // column vector -> diagonal matrix
+  const Eigen::Index n = v->rows();
+  Mat m = Mat::Zero(n, n);
+  for (Eigen::Index i = 0; i < n; ++i) m(i, i) = (*v)(i, 0);
+  ar->put(id, std::move(m));
+  return DFPT_OK;
+}
+
 int dfpt_block_offdiag_norm(void* arena, uint64_t id, uint64_t A,
                             const long long* block_sizes, size_t nblocks) {
   Arena* ar = static_cast<Arena*>(arena);

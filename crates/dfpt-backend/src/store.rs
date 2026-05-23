@@ -7,8 +7,9 @@
 //! re-run discarding its handles) reclaims the arena (the monotone-leak fix).
 
 use crate::ffi::{self, ScalarSummary, SolveReport, SpectralReport};
+use crate::proof::{Certificate, ProofNode};
 use crate::types::{ArenaOwner, Handle, Kind, Level, ManagedTensor};
-use crate::{Backend, BackendError, Result, ScfOpts};
+use crate::{Backend, BackendError, Result, ScfOpts, TcRegime};
 use std::collections::HashMap;
 use std::os::raw::{c_int, c_void};
 use std::sync::Arc;
@@ -79,6 +80,12 @@ pub struct CpuBackend {
     reports: HashMap<u64, SolveReport>,
     /// Spectral reports (Eliashberg eigenvalue inclusion, dyn-stability witness).
     spectral_reports: HashMap<u64, SpectralReport>,
+    /// Regime tag per `tc` result id (Phase 7): the D5b clause class it can carry.
+    tc_regime: HashMap<u64, TcRegime>,
+    /// Provenance per id (D5/§3): the operator symbol and its operand ids — the
+    /// forward derivation DAG, retained independently of egglog so the proof-object
+    /// walk (Phase 8a) works without the e-graph.
+    provenance: HashMap<u64, (&'static str, Vec<u64>)>,
 }
 
 impl CpuBackend {
@@ -94,7 +101,57 @@ impl CpuBackend {
             named: HashMap::new(),
             reports: HashMap::new(),
             spectral_reports: HashMap::new(),
+            tc_regime: HashMap::new(),
+            provenance: HashMap::new(),
         }
+    }
+
+    /// The regime tag of a `tc` result (Phase 7): which derivation produced it, and
+    /// hence the strongest D5b clause class it can carry.
+    pub fn tc_regime_of(&self, id: u64) -> Option<TcRegime> {
+        self.tc_regime.get(&id).copied()
+    }
+
+    /// Record a handle's provenance (operator + operand ids). First-writer-wins:
+    /// the content hash guarantees the same id always has the same provenance.
+    fn record_prov(&mut self, id: u64, op: &'static str, args: &[u64]) {
+        self.provenance.entry(id).or_insert_with(|| (op, args.to_vec()));
+    }
+
+    /// The proof object (D5) rooted at `id`: the provenance DAG with each node's
+    /// value and certificates. `None` if `id` is not in the store.
+    pub fn proof_object(&self, id: u64) -> Option<ProofNode> {
+        self.entries.contains_key(&id).then(|| self.build_node(id))
+    }
+
+    fn build_node(&self, id: u64) -> ProofNode {
+        let value = unsafe { ffi::dfpt_value_of(self.raw(), id) };
+        let prov = self.provenance.get(&id);
+        let op = prov.map(|(o, _)| o.to_string()).unwrap_or_else(|| "input".to_string());
+        let args = prov.map(|(_, a)| a.clone()).unwrap_or_default();
+        let label = self.named.iter().find(|(_, &v)| v == id).map(|(k, _)| k.clone());
+
+        let mut cert = Certificate::default();
+        if let Some(r) = self.reports.get(&id) {
+            cert.converged = Some(r.converged());
+            cert.error_bound = r.error_bound();
+        }
+        if let Some(sr) = self.spectral_reports.get(&id) {
+            cert.eig_inclusion = sr.inclusion();
+        }
+        if let Some(reg) = self.tc_regime.get(&id) {
+            cert.regime = Some(*reg);
+        }
+
+        // Children = operands that are themselves stored handles (no fabricated
+        // leaves: an operand id absent from the store is simply not expanded).
+        let children = args
+            .iter()
+            .filter(|a| self.entries.contains_key(a))
+            .map(|&a| self.build_node(a))
+            .collect();
+
+        ProofNode { id, op, label, value, certificate: cert, children }
     }
 
     /// The spectral report (Eliashberg / dyn-stability) for a result id.
@@ -225,6 +282,7 @@ impl CpuBackend {
         F: FnOnce(*mut c_void, u64) -> i32,
     {
         let id = self.content_id(op, operands, extra);
+        self.record_prov(id, op, operands);
 
         if let Some(e) = self.entries.get(&id) {
             if e.level >= level {
@@ -399,6 +457,7 @@ impl Backend for CpuBackend {
         // Identity excludes mix/max_iter (execution config); tol -> level (D1).
         let operands = [response.id, kernel.id, v_ext.id];
         let id = self.content_id("scf_linear", &operands, &[]);
+        self.record_prov(id, "scf_linear", &operands);
         let level = level_from_tol(opts.tol);
 
         if let Some(e) = self.entries.get(&id) {
@@ -469,6 +528,7 @@ impl Backend for CpuBackend {
         // gap_lower only affects the certificate, not the solution -> excluded.
         let operands = [h.id, b.id, psi_occ.id];
         let id = self.content_id("sternheimer", &operands, &eps.to_bits().to_le_bytes());
+        self.record_prov(id, "sternheimer", &operands);
         let level = level_from_tol(opts.tol);
 
         if let Some(e) = self.entries.get(&id) {
@@ -584,6 +644,7 @@ impl Backend for CpuBackend {
         let hid = h.id;
         // `band` is an exact discrete operand (which eigenstate) -> identity.
         let id = self.content_id("eig_state", &[hid], &(band as u64).to_le_bytes());
+        self.record_prov(id, "eig_state", &[hid]);
         if let Some(e) = self.entries.get(&id) {
             self.cache_hits += 1;
             let rep = self.spectral_reports.get(&id).copied().unwrap();
@@ -612,6 +673,13 @@ impl Backend for CpuBackend {
         let (ids_k, weights_k) = (ids.clone(), weights);
         self.intern("weighted_reduce", Kind::Density, &ids, Level::default(), &extra, move |ar, id| unsafe {
             ffi::dfpt_weighted_reduce(ar, id, weights_k.as_ptr(), ids_k.as_ptr(), ids_k.len())
+        })
+    }
+
+    fn diag(&mut self, x: &Handle) -> Result<Handle> {
+        let xi = x.id;
+        self.intern("diag", Kind::Matrix, &[xi], Level::default(), &[], move |ar, id| unsafe {
+            ffi::dfpt_diag(ar, id, xi)
         })
     }
 
@@ -653,9 +721,45 @@ impl Backend for CpuBackend {
         })
     }
 
+    fn abs2(&mut self, g: &Handle) -> Result<Handle> {
+        let gi = g.id;
+        self.intern("abs2", Kind::Scalar, &[gi], Level::default(), &[], move |ar, id| unsafe {
+            ffi::dfpt_abs2(ar, id, gi)
+        })
+    }
+
+    fn lambda_eph(&mut self, terms: &[(f64, Handle)]) -> Result<Handle> {
+        // lambda = Σ_i w_i |g_i|^2: square each vertex, then the weighted reduce.
+        let mut squared: Vec<(f64, Handle)> = Vec::with_capacity(terms.len());
+        for (w, g) in terms {
+            squared.push((*w, self.abs2(g)?));
+        }
+        self.weighted_reduce(&squared)
+    }
+
+    fn allen_dynes_h(&mut self, lambda: &Handle, mu_star: f64, omega_log: f64) -> Result<Handle> {
+        // tc identity tracks the lambda *handle* (provenance), not its float value.
+        let li = lambda.id;
+        let mut extra = Vec::with_capacity(16);
+        extra.extend_from_slice(&mu_star.to_bits().to_le_bytes());
+        extra.extend_from_slice(&omega_log.to_bits().to_le_bytes());
+        let h = self.intern("allen_dynes_h", Kind::Scalar, &[li], Level::default(), &extra, move |ar, id| unsafe {
+            ffi::dfpt_allen_dynes_h(ar, id, li, mu_star, omega_log)
+        })?;
+        // Classify the regime from lambda's value (read in the backend, never an
+        // egglog float): the Allen-Dynes formula is monotone in lambda exactly where
+        // the denominator is positive — there the lambda* inversion is sound (D5b).
+        let lam = self.value_of(lambda).real;
+        let denom = lam - mu_star * (1.0 + 0.62 * lam);
+        let regime = if denom > 0.0 { TcRegime::AllenDynesMonotone } else { TcRegime::NonMonotone };
+        self.tc_regime.insert(h.id, regime);
+        Ok(h)
+    }
+
     fn eliashberg_max_eig(&mut self, kernel: &Handle) -> Result<(Handle, SpectralReport)> {
         let kid = kernel.id;
         let id = self.content_id("eliashberg_max_eig", &[kid], &[]);
+        self.record_prov(id, "eliashberg_max_eig", &[kid]);
         if let Some(e) = self.entries.get(&id) {
             self.cache_hits += 1;
             let rep = self.spectral_reports.get(&id).copied().unwrap();
@@ -669,6 +773,9 @@ impl Backend for CpuBackend {
         let guard = Arc::new(ManagedTensor::new(self.arena.clone(), id));
         self.entries.insert(id, Entry { guard: guard.clone(), kind: Kind::Wavefunction, level: Level::default() });
         self.spectral_reports.insert(id, rep);
+        // The Eliashberg eigenvalue path is numerical and non-monotone (D5b): tag it
+        // conjectural unless a residual/eigenvalue enclosure is invested in.
+        self.tc_regime.insert(id, TcRegime::EliashbergNumerical);
         Ok((Handle { kind: Kind::Wavefunction, id, guard }, rep))
     }
 
@@ -677,6 +784,7 @@ impl Backend for CpuBackend {
         // tol changes only the `ok` predicate; fold it into identity so a cached
         // report is never reused under a different stability tolerance.
         let id = self.content_id("dyn_stability", &[did], &tol.to_bits().to_le_bytes());
+        self.record_prov(id, "dyn_stability", &[did]);
         if let Some(e) = self.entries.get(&id) {
             self.cache_hits += 1;
             let rep = self.spectral_reports.get(&id).copied().unwrap();

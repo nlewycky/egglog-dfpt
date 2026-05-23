@@ -14,6 +14,7 @@
 use std::sync::{Arc, Mutex};
 
 pub mod symmetry;
+pub mod theory;
 
 use dfpt_backend::{Backend, CpuBackend, Handle, ScfOpts};
 use egglog::add_primitive;
@@ -264,6 +265,12 @@ fn register_primitives(eg: &mut EGraph, backend: BackendRef) {
         let (hpo, hdv, hpi) = (bk.handle_of(po.id)?, bk.handle_of(dv.id)?, bk.handle_of(pi.id)?);
         bk.eph_vertex(&hpo, &hdv, &hpi).ok().map(|h| EHandle::from(&h))
     }});
+    // local potential operator dV = diag(dv) from a DFPT response vector (Phase 6).
+    add_primitive!(eg, "dfpt-diag" = {backend.clone(): BackendRef} |x: EHandle| -?> EHandle {{
+        let mut bk = self.ctx.lock().unwrap();
+        let hx = bk.handle_of(x.id)?;
+        bk.diag(&hx).ok().map(|h| EHandle::from(&h))
+    }});
 
     // ---- backend-owned solves (D2) ----
     add_primitive!(eg, "dfpt-scf" = {backend.clone(): BackendRef} |a: EHandle, k: EHandle, vext: EHandle| -?> EHandle {{
@@ -281,6 +288,19 @@ fn register_primitives(eg: &mut EGraph, backend: BackendRef) {
     add_primitive!(eg, "dfpt-allen-dynes" = {backend.clone(): BackendRef} |lambda: F, mu: F, wlog: F| -?> EHandle {{
         let mut bk = self.ctx.lock().unwrap();
         bk.allen_dynes(lambda.0.0, mu.0.0, wlog.0.0).ok().map(|h| EHandle::from(&h))
+    }});
+    // |g|^2 of a scalar e-ph vertex (Phase 7 lambda-eph building block).
+    add_primitive!(eg, "dfpt-abs2" = {backend.clone(): BackendRef} |g: EHandle| -?> EHandle {{
+        let mut bk = self.ctx.lock().unwrap();
+        let hg = bk.handle_of(g.id)?;
+        bk.abs2(&hg).ok().map(|h| EHandle::from(&h))
+    }});
+    // Allen-Dynes Tc from a lambda HANDLE: the backend-computed coupling never
+    // enters egglog as a float (D1b). The result is regime-tagged in the backend.
+    add_primitive!(eg, "dfpt-allen-dynes-h" = {backend.clone(): BackendRef} |lambda: EHandle, mu: F, wlog: F| -?> EHandle {{
+        let mut bk = self.ctx.lock().unwrap();
+        let hl = bk.handle_of(lambda.id)?;
+        bk.allen_dynes_h(&hl, mu.0.0, wlog.0.0).ok().map(|h| EHandle::from(&h))
     }});
     add_primitive!(eg, "dfpt-eliashberg-eig" = {backend.clone(): BackendRef} |k: EHandle| -?> EHandle {{
         let mut bk = self.ctx.lock().unwrap();
@@ -309,6 +329,14 @@ fn register_primitives(eg: &mut EGraph, backend: BackendRef) {
     add_primitive!(eg, "dfpt-dyn-stable?" = {backend.clone(): BackendRef} |w: EHandle| -?> () {{
         let bk = self.ctx.lock().unwrap();
         bk.spectral_report_of(w.id).filter(|r| r.is_ok()).map(|_| ())
+    }});
+    // tc was produced by a regime that can carry a *sound* D5b clause (Allen-Dynes
+    // monotone). Fires only for the sound path; the Eliashberg/non-monotone tc does
+    // not match -> any clause through it is conjectural. The regime is a discrete,
+    // symbolic-origin tag (not a backend float), so matching it is D1b-clean.
+    add_primitive!(eg, "dfpt-tc-sound-regime?" = {backend.clone(): BackendRef} |tc: EHandle| -?> () {{
+        let bk = self.ctx.lock().unwrap();
+        bk.tc_regime_of(tc.id).filter(|r| r.is_sound()).map(|_| ())
     }});
     // eigenvalue certified to within `tol` (the inclusion radius gate for soundness).
     add_primitive!(eg, "dfpt-eig-certified?" = {backend.clone(): BackendRef} |e: EHandle, tol: F| -?> () {{

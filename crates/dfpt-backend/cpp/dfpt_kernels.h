@@ -101,6 +101,12 @@ SolveReport dfpt_scf_linear(void* arena, uint64_t id, uint64_t A, uint64_t U,
 // Allen-Dynes Tc (analytic, monotone in lambda in the weak/intermediate regime).
 int dfpt_allen_dynes(void* arena, uint64_t id, double lambda, double mu_star,
                      double omega_log);
+// |g|^2 of a scalar e-ph vertex (Phase 7 lambda-eph building block).
+int dfpt_abs2(void* arena, uint64_t id, uint64_t g);
+// Allen-Dynes Tc taking lambda from a handle (keeps the coupling opaque to the
+// symbolic layer, D1b).
+int dfpt_allen_dynes_h(void* arena, uint64_t id, uint64_t lambda_id,
+                       double mu_star, double omega_log);
 // Largest eigenvalue of a Hermitian Eliashberg kernel + inclusion certificate;
 // stores the eigenvector under `id`.
 SpectralReport dfpt_eliashberg_max_eig(void* arena, uint64_t id, uint64_t kernel);
@@ -133,6 +139,10 @@ int dfpt_apply_symmetry(void* arena, uint64_t id, uint64_t psi, int s, double ta
 SpectralReport dfpt_eig_state(void* arena, uint64_t id, uint64_t h, long long band);
 
 // ---- Phase 4b operator-level symmetry reduction (D4) ----
+// Build an n x n diagonal matrix from an n x 1 vector: the local potential
+// operator dV = diag(dv) bridging a DFPT response vector to the operator the
+// electron-phonon vertex contracts (Phase 6).
+int dfpt_diag(void* arena, uint64_t id, uint64_t x);
 // Horizontally stack n column vectors (each r x 1) into an r x n matrix: the
 // symmetrization assembling per-perturbation response columns into the full
 // response.

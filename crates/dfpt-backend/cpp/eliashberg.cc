@@ -26,6 +26,37 @@ int dfpt_allen_dynes(void* arena, uint64_t id, double lambda, double mu_star,
   return DFPT_OK;
 }
 
+// |g|^2 of a scalar e-ph vertex (the building block of lambda-eph, Phase 7).
+int dfpt_abs2(void* arena, uint64_t id, uint64_t g) {
+  Arena* ar = static_cast<Arena*>(arena);
+  Mat* m = ar->get(g);
+  if (!m) return DFPT_MISSING_OPERAND;
+  if (m->size() < 1) return DFPT_BAD_SHAPE;
+  Mat r(1, 1);
+  r(0, 0) = Cd(std::norm((*m)(0, 0)), 0.0);  // std::norm = |.|^2
+  ar->put(id, std::move(r));
+  return DFPT_OK;
+}
+
+// Allen-Dynes Tc reading lambda from a HANDLE rather than an egglog float, so the
+// backend-computed coupling never crosses into egglog's value layer (D1b). Same
+// formula as dfpt_allen_dynes.
+int dfpt_allen_dynes_h(void* arena, uint64_t id, uint64_t lambda_id,
+                       double mu_star, double omega_log) {
+  Arena* ar = static_cast<Arena*>(arena);
+  Mat* lm = ar->get(lambda_id);
+  if (!lm) return DFPT_MISSING_OPERAND;
+  double lambda = (*lm)(0, 0).real();
+  double denom = lambda - mu_star * (1.0 + 0.62 * lambda);
+  double tc = (denom > 0.0)
+                  ? (omega_log / 1.2) * std::exp(-1.04 * (1.0 + lambda) / denom)
+                  : 0.0;
+  Mat r(1, 1);
+  r(0, 0) = Cd(tc, 0.0);
+  ar->put(id, std::move(r));
+  return DFPT_OK;
+}
+
 SpectralReport dfpt_eliashberg_max_eig(void* arena, uint64_t id, uint64_t kernel) {
   SpectralReport rep{DFPT_NOT_CONVERGED, 0.0, -1.0, 0};
   Arena* ar = static_cast<Arena*>(arena);
