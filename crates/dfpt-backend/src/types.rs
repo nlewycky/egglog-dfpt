@@ -63,16 +63,15 @@ impl Drop for ManagedTensor {
     }
 }
 
-/// A handle flowing through the (out-of-scope) symbolic layer. Cheap to clone;
-/// every clone shares the same arena guard, so the tensor lives until all clones
-/// and the store entry drop.
-#[derive(Clone, Debug)]
+/// A handle flowing through the symbolic layer (D7/D8): a backend-agnostic POD name
+/// `(kind, id)`. It carries no arena pointer — the backend that produced it owns the
+/// tensor's lifetime (the store's `Entry` holds the RAII guard), so a handle is only
+/// meaningful while its backend is alive. This decoupling lets any `Backend` impl
+/// (CPU, GPU, …) mint handles, not just the CPU arena.
+#[derive(Clone, Copy, Debug)]
 pub struct Handle {
     pub kind: Kind,
     pub id: u64,
-    // Held purely for RAII: keeps the arena tensor live; dropped, not read.
-    #[allow(dead_code)]
-    pub(crate) guard: Arc<ManagedTensor>,
 }
 
 impl Handle {

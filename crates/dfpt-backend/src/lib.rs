@@ -260,6 +260,26 @@ pub trait Backend {
 
     // ---- introspection ----
     fn value_of(&self, h: &Handle) -> ScalarSummary;
+
+    // ---- handle lookup, named leaves, and predicate facts (D8/D1b) ----
+    // On the trait (not inherent) so the symbolic binding can drive *any* backend
+    // (CPU, GPU, …) through `dyn Backend`, never naming a concrete type.
+    /// Reconstruct a typed [`Handle`] from a stored id (the binding carries only ids).
+    fn handle_of(&self, id: u64) -> Option<Handle>;
+    /// Look up a named leaf (e.g. `chi0`) registered as an input.
+    fn named(&self, label: &str) -> Option<Handle>;
+    /// The solve report behind a result id (convergence / certificate facts, D1b).
+    fn report_of(&self, id: u64) -> Option<SolveReport>;
+    /// The spectral report behind a result id (eigenvalue inclusion / stability).
+    fn spectral_report_of(&self, id: u64) -> Option<SpectralReport>;
+    /// The `tc` regime tag behind a result id (the D5b clause class, Phase 7).
+    fn tc_regime_of(&self, id: u64) -> Option<TcRegime>;
+    /// Backend-owned threshold compare (D1b): is the scalar at `id` above `thresh`?
+    fn scalar_above(&self, id: u64, thresh: f64) -> Option<bool>;
+    /// Backend-owned pairing-instability test (D1b): is the pairing eigenvalue at
+    /// `id` `≥ thresh` (the mechanism-agnostic superconductivity criterion)?
+    fn pairing_eig_above(&self, id: u64, thresh: f64) -> Option<bool>;
+
     /// Number of times the kernel `op` actually ran (cache misses) on this backend.
     fn kernel_calls(&self, op: &str) -> usize;
     /// Number of content-hash cache hits (skipped kernels) on this backend.

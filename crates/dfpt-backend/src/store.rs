@@ -15,6 +15,10 @@ use std::os::raw::{c_int, c_void};
 use std::sync::Arc;
 
 struct Entry {
+    /// Held for its `Drop` (RAII): keeps the C++ arena tensor live and evicts it
+    /// when the entry is dropped. Never read — it owns lifetime, not data. (Per-entry
+    /// eviction for a real cache policy is plan-deepening D-E.)
+    #[allow(dead_code)]
     guard: Arc<ManagedTensor>,
     kind: Kind,
     level: Level,
@@ -106,12 +110,6 @@ impl CpuBackend {
         }
     }
 
-    /// The regime tag of a `tc` result (Phase 7): which derivation produced it, and
-    /// hence the strongest D5b clause class it can carry.
-    pub fn tc_regime_of(&self, id: u64) -> Option<TcRegime> {
-        self.tc_regime.get(&id).copied()
-    }
-
     /// Record a handle's provenance (operator + operand ids). First-writer-wins:
     /// the content hash guarantees the same id always has the same provenance.
     fn record_prov(&mut self, id: u64, op: &'static str, args: &[u64]) {
@@ -154,11 +152,6 @@ impl CpuBackend {
         ProofNode { id, op, label, value, certificate: cert, children }
     }
 
-    /// The spectral report (Eliashberg / dyn-stability) for a result id.
-    pub fn spectral_report_of(&self, id: u64) -> Option<SpectralReport> {
-        self.spectral_reports.get(&id).copied()
-    }
-
     /// Sound monotone inversion of Allen-Dynes (D5b): the critical coupling `λ*`
     /// with `Tc(λ*) = tc_threshold`. Because `Tc(·)` is monotone increasing above
     /// the pole, `Tc < tc_threshold ⟹ λ < λ*` is a *sound* clause in this regime.
@@ -192,41 +185,10 @@ impl CpuBackend {
         Some(0.5 * (lo + hi))
     }
 
-    /// Reconstruct a [`Handle`] from a stored id, sharing the arena guard. Used
-    /// by the egglog binding, which carries only `(kind, id)` and looks up the
-    /// guard here (the store retains it, so the tensor stays live).
-    pub fn handle_of(&self, id: u64) -> Option<Handle> {
-        self.entries.get(&id).map(|e| Handle {
-            kind: e.kind,
-            id,
-            guard: e.guard.clone(),
-        })
-    }
-
     /// Register a named leaf so the symbolic layer can reference an input tensor
     /// (e.g. `chi0`, `H`) by name instead of carrying its data.
     pub fn register_named(&mut self, label: &str, h: &Handle) {
         self.named.insert(label.to_string(), h.id);
-    }
-
-    /// Look up a named leaf.
-    pub fn named(&self, label: &str) -> Option<Handle> {
-        self.named.get(label).and_then(|id| self.handle_of(*id))
-    }
-
-    /// The solve report that produced a given result id, if any (D1b: the
-    /// backend owns the float comparisons; predicate facts are derived here).
-    pub fn report_of(&self, id: u64) -> Option<SolveReport> {
-        self.reports.get(&id).copied()
-    }
-
-    /// Backend-owned threshold comparison (D1b). The float comparison happens
-    /// here, in the backend that produced the scalar — never as an egglog `f64`
-    /// in a rule. The symbolic layer sees only the resulting predicate fact.
-    /// `None` if `id` is absent.
-    pub fn scalar_above(&self, id: u64, thresh: f64) -> Option<bool> {
-        let s = unsafe { ffi::dfpt_value_of(self.raw(), id) };
-        (s.present == 1).then(|| s.real > thresh)
     }
 
     /// Set the representation context (D1 layer 2). Distinct contexts produce
@@ -287,11 +249,7 @@ impl CpuBackend {
         if let Some(e) = self.entries.get(&id) {
             if e.level >= level {
                 self.cache_hits += 1;
-                return Ok(Handle {
-                    kind: e.kind,
-                    id,
-                    guard: e.guard.clone(),
-                });
+                return Ok(Handle { kind: e.kind, id });
             }
         }
 
@@ -310,23 +268,19 @@ impl CpuBackend {
         // Upgrade in place (reuse the existing guard so refcounts stay correct).
         if let Some(e) = self.entries.get_mut(&id) {
             e.level = level;
-            return Ok(Handle {
-                kind: e.kind,
-                id,
-                guard: e.guard.clone(),
-            });
+            return Ok(Handle { kind: e.kind, id });
         }
 
         let guard = Arc::new(ManagedTensor::new(self.arena.clone(), id));
         self.entries.insert(
             id,
             Entry {
-                guard: guard.clone(),
+                guard,
                 kind,
                 level,
             },
         );
-        Ok(Handle { kind, id, guard })
+        Ok(Handle { kind, id })
     }
 }
 
@@ -464,7 +418,7 @@ impl Backend for CpuBackend {
             if e.level >= level {
                 self.cache_hits += 1;
                 return Ok((
-                    Handle { kind: e.kind, id, guard: e.guard.clone() },
+                    Handle { kind: e.kind, id },
                     SolveReport::cache_hit(),
                 ));
             }
@@ -501,15 +455,15 @@ impl Backend for CpuBackend {
             if rep.status == 0 {
                 e.level = level;
             }
-            Handle { kind: e.kind, id, guard: e.guard.clone() }
+            Handle { kind: e.kind, id }
         } else {
             let guard = Arc::new(ManagedTensor::new(self.arena.clone(), id));
             // Cache a converged result at its quality level; a non-converged
             // iterate at Level(0) so a later proper solve recomputes (upgrade).
             let store_level = if rep.status == 0 { level } else { Level(0) };
             self.entries
-                .insert(id, Entry { guard: guard.clone(), kind, level: store_level });
-            Handle { kind, id, guard }
+                .insert(id, Entry { guard, kind, level: store_level });
+            Handle { kind, id }
         };
         self.reports.insert(id, rep);
         Ok((handle, rep))
@@ -535,7 +489,7 @@ impl Backend for CpuBackend {
             if e.level >= level {
                 self.cache_hits += 1;
                 return Ok((
-                    Handle { kind: e.kind, id, guard: e.guard.clone() },
+                    Handle { kind: e.kind, id },
                     SolveReport::cache_hit(),
                 ));
             }
@@ -571,13 +525,13 @@ impl Backend for CpuBackend {
             if rep.status == 0 {
                 e.level = level;
             }
-            Handle { kind: e.kind, id, guard: e.guard.clone() }
+            Handle { kind: e.kind, id }
         } else {
             let guard = Arc::new(ManagedTensor::new(self.arena.clone(), id));
             let store_level = if rep.status == 0 { level } else { Level(0) };
             self.entries
-                .insert(id, Entry { guard: guard.clone(), kind, level: store_level });
-            Handle { kind, id, guard }
+                .insert(id, Entry { guard, kind, level: store_level });
+            Handle { kind, id }
         };
         self.reports.insert(id, rep);
         Ok((handle, rep))
@@ -648,7 +602,7 @@ impl Backend for CpuBackend {
         if let Some(e) = self.entries.get(&id) {
             self.cache_hits += 1;
             let rep = self.spectral_reports.get(&id).copied().unwrap();
-            return Ok((Handle { kind: e.kind, id, guard: e.guard.clone() }, rep));
+            return Ok((Handle { kind: e.kind, id }, rep));
         }
         *self.call_counts.entry("eig_state").or_insert(0) += 1;
         let rep = unsafe { ffi::dfpt_eig_state(self.raw(), id, hid, band as i64) };
@@ -657,9 +611,9 @@ impl Backend for CpuBackend {
         }
         let guard = Arc::new(ManagedTensor::new(self.arena.clone(), id));
         self.entries
-            .insert(id, Entry { guard: guard.clone(), kind: Kind::Wavefunction, level: Level::default() });
+            .insert(id, Entry { guard, kind: Kind::Wavefunction, level: Level::default() });
         self.spectral_reports.insert(id, rep);
-        Ok((Handle { kind: Kind::Wavefunction, id, guard }, rep))
+        Ok((Handle { kind: Kind::Wavefunction, id }, rep))
     }
 
     fn weighted_reduce(&mut self, terms: &[(f64, Handle)]) -> Result<Handle> {
@@ -763,7 +717,7 @@ impl Backend for CpuBackend {
         if let Some(e) = self.entries.get(&id) {
             self.cache_hits += 1;
             let rep = self.spectral_reports.get(&id).copied().unwrap();
-            return Ok((Handle { kind: e.kind, id, guard: e.guard.clone() }, rep));
+            return Ok((Handle { kind: e.kind, id }, rep));
         }
         *self.call_counts.entry("eliashberg_max_eig").or_insert(0) += 1;
         let rep = unsafe { ffi::dfpt_eliashberg_max_eig(self.raw(), id, kid) };
@@ -771,12 +725,12 @@ impl Backend for CpuBackend {
             return Err(BackendError::Kernel { op: "eliashberg_max_eig", status: rep.status });
         }
         let guard = Arc::new(ManagedTensor::new(self.arena.clone(), id));
-        self.entries.insert(id, Entry { guard: guard.clone(), kind: Kind::Wavefunction, level: Level::default() });
+        self.entries.insert(id, Entry { guard, kind: Kind::Wavefunction, level: Level::default() });
         self.spectral_reports.insert(id, rep);
         // The Eliashberg eigenvalue path is numerical and non-monotone (D5b): tag it
         // conjectural unless a residual/eigenvalue enclosure is invested in.
         self.tc_regime.insert(id, TcRegime::EliashbergNumerical);
-        Ok((Handle { kind: Kind::Wavefunction, id, guard }, rep))
+        Ok((Handle { kind: Kind::Wavefunction, id }, rep))
     }
 
     fn dyn_stability(&mut self, dyn_matrix: &Handle, tol: f64) -> Result<(Handle, SpectralReport)> {
@@ -788,7 +742,7 @@ impl Backend for CpuBackend {
         if let Some(e) = self.entries.get(&id) {
             self.cache_hits += 1;
             let rep = self.spectral_reports.get(&id).copied().unwrap();
-            return Ok((Handle { kind: e.kind, id, guard: e.guard.clone() }, rep));
+            return Ok((Handle { kind: e.kind, id }, rep));
         }
         *self.call_counts.entry("dyn_stability").or_insert(0) += 1;
         let rep = unsafe { ffi::dfpt_dyn_stability(self.raw(), id, did, tol) };
@@ -796,13 +750,47 @@ impl Backend for CpuBackend {
             return Err(BackendError::Kernel { op: "dyn_stability", status: rep.status });
         }
         let guard = Arc::new(ManagedTensor::new(self.arena.clone(), id));
-        self.entries.insert(id, Entry { guard: guard.clone(), kind: Kind::Wavefunction, level: Level::default() });
+        self.entries.insert(id, Entry { guard, kind: Kind::Wavefunction, level: Level::default() });
         self.spectral_reports.insert(id, rep);
-        Ok((Handle { kind: Kind::Wavefunction, id, guard }, rep))
+        Ok((Handle { kind: Kind::Wavefunction, id }, rep))
     }
 
     fn value_of(&self, h: &Handle) -> ScalarSummary {
         unsafe { ffi::dfpt_value_of(self.raw(), h.id) }
+    }
+
+    fn handle_of(&self, id: u64) -> Option<Handle> {
+        self.entries.get(&id).map(|e| Handle { kind: e.kind, id })
+    }
+
+    fn named(&self, label: &str) -> Option<Handle> {
+        self.named.get(label).and_then(|id| self.handle_of(*id))
+    }
+
+    fn report_of(&self, id: u64) -> Option<SolveReport> {
+        self.reports.get(&id).copied()
+    }
+
+    fn spectral_report_of(&self, id: u64) -> Option<SpectralReport> {
+        self.spectral_reports.get(&id).copied()
+    }
+
+    fn tc_regime_of(&self, id: u64) -> Option<TcRegime> {
+        self.tc_regime.get(&id).copied()
+    }
+
+    /// Backend-owned threshold comparison (D1b): the float compare happens here,
+    /// in the backend that produced the scalar — never as an egglog `f64`.
+    fn scalar_above(&self, id: u64, thresh: f64) -> Option<bool> {
+        let s = unsafe { ffi::dfpt_value_of(self.raw(), id) };
+        (s.present == 1).then(|| s.real > thresh)
+    }
+
+    /// Mechanism-agnostic superconductivity criterion (D1b): is the pairing
+    /// kernel's largest eigenvalue ≥ `thresh`? The glue lives in the kernel; this
+    /// does not care which. `None` if `id` has no spectral report.
+    fn pairing_eig_above(&self, id: u64, thresh: f64) -> Option<bool> {
+        self.spectral_reports.get(&id).map(|r| r.value >= thresh)
     }
 
     fn kernel_calls(&self, op: &str) -> usize {

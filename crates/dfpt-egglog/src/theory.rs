@@ -132,6 +132,19 @@ impl DfptTheory {
         self.contrib[f].iter().cloned().fold(f64::NEG_INFINITY, f64::max)
     }
 
+    /// Number of frontier features (the CDCL search variables).
+    pub fn n_features(&self) -> usize {
+        self.nfeat()
+    }
+    /// Domain size of feature `f` (the number of discrete values it can take).
+    pub fn domain_size(&self, f: usize) -> usize {
+        self.contrib[f].len()
+    }
+    /// The target temperature `Tc*` the search is screening for.
+    pub fn target(&self) -> f64 {
+        self.tc_threshold
+    }
+
     /// The certificate class this theory's lemmas can carry, fixed by the `Tc`
     /// model (D5b): sound only on the monotone Allen-Dynes path.
     pub fn cert_class(&self) -> CertClass {

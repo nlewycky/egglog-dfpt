@@ -15,6 +15,9 @@
 - **GPU**: `dfpt-cuda` is real cuBLAS but covers only the dense subset (`dense`,
   `matmul`, `axpy`, `value_of`), real-valued, and does **not** implement the
   `Backend` trait.
+- **Backend boundary**: `Handle` is now a backend-agnostic POD `{kind,id}` and the
+  egglog binding drives `dyn Backend` (D-A1→A3 done) — a second backend slots in
+  behind the trait without touching any rule. (The GPU kernel port, A4, remains.)
 - **Identity/cache**: content-addressed store with a **scalar** `Level` and `>=`
   reuse (`store.rs::level_from_tol`) — tolerance only, no multi-dimensional quality.
 - **Provenance/proofs**: provenance DAG retained per id; `proof_object` + rendering.
@@ -35,15 +38,21 @@ the CPU `ArenaOwner`, so `GpuBackend` cannot produce `Handle`s, and the egglog
 binding is hardcoded (`BackendRef = Arc<Mutex<CpuBackend>>`, `dfpt-egglog/src/lib.rs`).
 
 **Build.**
-- **A1 — decouple `Handle` from the arena.** Make `Handle` POD `{ kind, id }`;
-  each backend owns its own id→guard map and eviction (CpuBackend already has
-  `entries`). Removes the CPU-arena coupling that blocks every other backend.
-- **A2 — promote introspection onto the trait.** The binding leans on inherent
-  CpuBackend methods (`handle_of`, `named`/`register_named`, `report_of`,
-  `spectral_report_of`, `tc_regime_of`, `scalar_above`, `proof_object`). Move them
-  onto `Backend` (or a companion `Introspect`/`NamedLeaves` trait).
-- **A3 — generic binding.** Make `register_primitives`/`new_dfpt_egraph` generic
-  over `B: Backend + 'static` (the `add_primitive!` macro captures `Arc<Mutex<B>>`).
+- **A1 — decouple `Handle` from the arena.** ✅ DONE. `Handle` is now POD
+  `{ kind, id }` (`Copy`); the RAII guard moved into the store's `Entry`. Removes
+  the CPU-arena coupling that blocked every other backend.
+- **A2 — promote introspection onto the trait.** ✅ DONE. `handle_of`, `named`,
+  `report_of`, `spectral_report_of`, `tc_regime_of`, `scalar_above`,
+  `pairing_eig_above` are now `Backend` trait methods (the binding calls only trait
+  methods). `register_named`, `allen_dynes_lambda_star`, `proof_object` stay
+  inherent (used on the concrete backend during setup, not by the binding).
+- **A3 — backend-agnostic binding.** ✅ DONE. `register_primitives`/
+  `new_dfpt_egraph` take `DynBackend = Arc<Mutex<dyn Backend + Send>>` (a *trait
+  object*, not a generic — the `add_primitive!` macro emits a local struct that
+  can't capture an enclosing fn's generic parameter). Callers' `Arc<Mutex<CpuBackend>>`
+  coerces in; the binding names no concrete backend. Guarded by
+  `tests/backend_agnostic.rs` and every existing egglog test (which now drive the
+  dyn path). 83 tests green.
 - **A4 — port the remaining GPU kernels** behind the trait: **complex** device
   storage (`cuDoubleComplex` — the system is `MatrixXcd`, GPU is real-only today),
   cuSOLVER `Zheevd` for `eig_state`/`eliashberg_max_eig`/`dyn_stability`, cuFFT for
@@ -220,6 +229,44 @@ conjectural — still works, just more refinement).
 
 ---
 
+## D-G. Quantitative order-parameter / response detection (beyond mean-field)
+
+**Why.** The `examples/` now carry a **mechanism-blind superconductivity detector**
+(`universal_detector.rs`, plus `lead_superconductivity`, `superconductivity_mechanisms`,
+`uge2`): superconductivity is found by the *universal* signatures — the Cooper/
+Thouless instability `λ_max(K) ≥ 1` (the glue is an opaque kernel, D7/D8) and the
+**Meissner** test (a *charged* condensate, which separates a superconductor from a
+neutral superfluid; zero resistance alone does not). The gap eigenvector gives the
+symmetry (s/d/p/s±/triplet) for free. But this is **mean-field / instability-level**:
+`λ_max ≥ 1` plus a charge flag asserted as metadata. It cannot see phase coherence.
+
+**Build.**
+- **G1 — superfluid stiffness / Meissner as a computed observable.** Compute the
+  superfluid weight `D_s` (static transverse current-current response) / London
+  penetration depth `λ_L` from the condensate, rather than asserting `Charged` as a
+  fact. A backend kernel + a `dfpt-meissner?`/`dfpt-stiff?` predicate (the comparison
+  in the backend, D1b). `D_s > 0` is the rigorous Meissner signature.
+- **G2 — phase coherence vs pairing.** Distinguish a true (phase-coherent) condensate
+  from mere pairing without coherence — the regimes the bare instability criterion
+  gets wrong: 2D **BKT** (stiffness, not a mean-field `T_c`), the **pseudogap** /
+  preformed pairs (pairing amplitude without phase order), and the **BEC–BCS
+  crossover**. The discriminator is `D_s > 0` (coherence), not `Δ ≠ 0` (pairing).
+- **G3 — fold the detector into the search.** Gate `Superconducting` on
+  `condensate ∧ stiffness > 0` (computed) instead of `condensate ∧ Charged` (asserted),
+  so the CDCL(T) search (D-F) prunes on a genuine response, not a metadata flag.
+
+**Test.** A neutral condensate (³He / neutron matter) is a superfluid (`D_s` for the
+*gauge* field = 0) while a charged one with the same gap is a superconductor; a 2D
+toy with a pairing amplitude but zero stiffness is *not* flagged superconducting
+(catches the BKT/pseudogap failure of the bare instability test); the existing
+14-mechanism sweep still all read superconducting via the computed stiffness.
+
+**Risk/seq.** Moderate: the response-function computation is real physics (a
+current-current correlator), but tractable for the toys. Independent of the others;
+makes the detector robust where the mean-field criterion is known to fail.
+
+---
+
 ## Sequencing & priority
 
 1. **Unblock first**: D-A1→A3 (decouple `Handle`, generic binding) — cheap,
@@ -228,7 +275,8 @@ conjectural — still works, just more refinement).
    screening demo that exercises the whole stack.
 3. **Highest novelty (parallel research track)**: D-B (proof-producing numerics).
 4. **Highest realism**: D-C (QE), once D-A4 gives realistic sizes.
-5. **Independent depth, pick by interest**: D-D (morphisms/irreps), D-E (quality/cache).
+5. **Independent depth, pick by interest**: D-D (morphisms/irreps), D-E (quality/cache),
+   D-G (quantitative Meissner/stiffness detection — makes the universal detector robust).
 
 **Recommended first slice:** D-A1→A3 + D-F → a working end-to-end screening demo on
 the real CPU backend; then D-B and D-C for soundness and realism.
