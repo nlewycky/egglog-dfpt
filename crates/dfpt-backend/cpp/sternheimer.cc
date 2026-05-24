@@ -13,6 +13,7 @@
 #include "arena.h"
 #include "dfpt_kernels.h"
 
+#include <Eigen/Eigenvalues>
 #include <Eigen/IterativeLinearSolvers>
 
 using namespace dfpt;
@@ -137,13 +138,25 @@ SolveReport dfpt_sternheimer_solve(void* arena, uint64_t id, uint64_t H_id,
   Eigen::VectorXcd r = applyA(*H, *psi, eps, x) - rhs;
   rep.residual_verified = r.norm();
   // For SPD A,  ||x - x*|| = ||A^{-1} r|| <= ||r|| / lambda_min(A). A *rigorous*
-  // bound needs a rigorous lower bound on lambda_min — physically the spectral
-  // gap (conduction floor minus eps). The caller supplies it (lambda_min_lower);
-  // we do NOT materialize A to find it (that would defeat matrix-free). With no
-  // valid bound, we report the verified residual but no error_bound.
-  if (lambda_min_lower > 0.0) {
-    rep.lambda_min = lambda_min_lower;
-    rep.error_bound = rep.residual_verified / lambda_min_lower;
+  // bound needs a rigorous lower bound on lambda_min — physically the spectral gap
+  // (conduction floor minus eps).
+  double lmin = lambda_min_lower;
+  if (lmin <= 0.0) {
+    // B1 — SELF-CERTIFY: no caller-supplied gap, so derive lambda_min by forming the
+    // deflated operator A = P_c(H-eps)P_c + P_v and taking its smallest eigenvalue.
+    // Forming A is an O(n^3) *certificate* cost, separate from the matrix-free solve;
+    // for large systems a matrix-free verified-Lanczos lower bound replaces this
+    // (the remaining hard step). The bound is now produced without trusting a caller.
+    const Eigen::Index n = H->rows();
+    const Mat Pv = (*psi) * psi->adjoint();
+    const Mat Pc = Mat::Identity(n, n) - Pv;
+    const Mat A = Pc * ((*H) - eps * Mat::Identity(n, n)) * Pc + Pv;
+    Eigen::SelfAdjointEigenSolver<Mat> es(A);
+    if (es.info() == Eigen::Success) lmin = es.eigenvalues()(0);
+  }
+  if (lmin > 0.0) {  // SPD: a valid a-posteriori bound exists
+    rep.lambda_min = lmin;
+    rep.error_bound = rep.residual_verified / lmin;
   }
 
   Mat xm = x;

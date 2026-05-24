@@ -146,6 +146,31 @@ fn sternheimer_certificate_sound_even_when_loose() {
 }
 
 #[test]
+fn sternheimer_self_certifies_without_caller_gap() {
+    // B1: with NO caller-supplied gap_lower (None), the kernel derives lambda_min
+    // itself (forms the deflated operator A and takes its smallest eigenvalue), so a
+    // rigorous a-posteriori error bound is produced anyway.
+    let mut b = CpuBackend::new();
+    let h = diag_h(&mut b);
+    let psi = b.dense("psi_occ", 4, 2, &[1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0]).unwrap();
+    let rhs_b = b.dense("b", 4, 1, &[0.5, 0.5, 1.0, -0.7]).unwrap();
+
+    // None => self-certify. (A = P_c(H-2)P_c + P_v has spectrum {1,1,1,2}, so the
+    // self-derived lambda_min is 1.0 — no caller had to supply it.)
+    let (x, rep) = b
+        .solve_sternheimer(&h, 2.0, &rhs_b, &psi, None, ScfOpts { tol: 1e-12, max_iter: 200, ..Default::default() })
+        .unwrap();
+    let bound = rep.error_bound().expect("self-certified bound must exist with gap_lower = None");
+    assert!((rep.lambda_min - 1.0).abs() < 1e-9, "self-derived lambda_min should be 1.0, got {}", rep.lambda_min);
+
+    // The self-derived bound still rigorously dominates the true error.
+    let expected = b.dense("x_expected", 4, 1, &[0.0, 0.0, -1.0, 0.35]).unwrap();
+    let diff = b.axpy((-1.0, 0.0), &expected, &x).unwrap();
+    let true_err = b.value_of(&diff).norm;
+    assert!(true_err <= bound + 1e-12, "self-certified bound {bound} must dominate true error {true_err}");
+}
+
+#[test]
 fn sub_solve_cache_hit_across_perturbations() {
     // Repeating the same Sternheimer solve (e.g. a shared sub-solve reused
     // across perturbations) is a cache hit: the kernel runs once.

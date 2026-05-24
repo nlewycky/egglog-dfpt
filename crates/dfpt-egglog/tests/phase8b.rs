@@ -93,11 +93,16 @@ fn certificate_class_tracks_the_derivation_regime() {
     // ...cross-checked against the backend regime tag (Phase 7).
     assert_eq!(sound.tc_value(&[0, 0]).1, TcRegime::AllenDynesMonotone);
 
-    // Eliashberg path: the SAME conflict yields only a CONJECTURAL lemma — it must
-    // never be labeled sound (no enclosure invested).
+    // Eliashberg path: the REGION lemma (λ < λ* ⇒ ¬Target) stays CONJECTURAL — the
+    // λ→Tc map is non-monotone, so the surrogate region argument isn't justified,
+    // regardless of eigenvalue accuracy.
     let conj = theory(TcModel::Eliashberg);
     assert_eq!(conj.explain_conflict(&conflict).cert, CertClass::Conjectural);
-    assert_eq!(conj.tc_value(&[0, 0]).1, TcRegime::EliashbergNumerical);
+    // But the per-POINT eigenvalue IS now rigorously enclosed (D-B, Kato-Temple): the
+    // isolated max yields a sound point verdict (EliashbergEnclosed), even though a
+    // region clause over it is not. (A degenerate max would stay EliashbergNumerical.)
+    assert_eq!(conj.tc_value(&[0, 0]).1, TcRegime::EliashbergEnclosed);
+    assert!(conj.tc_value(&[0, 0]).1.is_sound(), "an enclosed point verdict is sound");
 }
 
 #[test]

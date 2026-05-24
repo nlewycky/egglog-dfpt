@@ -21,10 +21,15 @@ pub struct SpectralReport {
     pub status: c_int,
     /// The eigenvalue of interest (largest for Eliashberg, smallest for stability).
     pub value: f64,
-    /// Certified inclusion radius / residual (`|λ_exact − value| ≤ bound`).
+    /// Certified inclusion radius (`|λ_exact − value| ≤ bound`): a tight Kato-Temple
+    /// radius when `enclosed`, else the looser Bauer-Fike residual.
     pub bound: f64,
     /// Predicate outcome: converged (Eliashberg) / stable (dyn-stability).
     pub ok: c_int,
+    /// `1` if `value` is a **rigorously enclosed isolated** extreme eigenvalue (D-B):
+    /// a Kato-Temple two-sided bound proving it is the extreme one. `0` if the top is
+    /// (near-)degenerate — then the bound is only conjectural.
+    pub enclosed: c_int,
 }
 
 #[repr(C)]

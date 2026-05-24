@@ -144,6 +144,14 @@ impl DfptTheory {
     pub fn target(&self) -> f64 {
         self.tc_threshold
     }
+    /// The value of feature `f` with the largest coupling contribution. Because λ is
+    /// monotone in each contribution, this maximizes λ over `f` — so the strongest
+    /// completion of a partial probes whether *any* completion can reach the target.
+    pub fn strongest_value(&self, f: usize) -> usize {
+        (0..self.contrib[f].len())
+            .max_by(|&a, &b| self.contrib[f][a].partial_cmp(&self.contrib[f][b]).unwrap())
+            .unwrap()
+    }
 
     /// The certificate class this theory's lemmas can carry, fixed by the `Tc`
     /// model (D5b): sound only on the monotone Allen-Dynes path.

@@ -7,6 +7,7 @@
 #include "dfpt_kernels.h"
 
 #include <cmath>
+#include <limits>
 #include <Eigen/Eigenvalues>
 
 using namespace dfpt;
@@ -58,7 +59,7 @@ int dfpt_allen_dynes_h(void* arena, uint64_t id, uint64_t lambda_id,
 }
 
 SpectralReport dfpt_eliashberg_max_eig(void* arena, uint64_t id, uint64_t kernel) {
-  SpectralReport rep{DFPT_NOT_CONVERGED, 0.0, -1.0, 0};
+  SpectralReport rep{DFPT_NOT_CONVERGED, 0.0, -1.0, 0, 0};
   Arena* ar = static_cast<Arena*>(arena);
   Mat* k = ar->get(kernel);
   if (!k) {
@@ -73,11 +74,29 @@ SpectralReport dfpt_eliashberg_max_eig(void* arena, uint64_t id, uint64_t kernel
   if (es.info() != Eigen::Success) return rep;
 
   const Eigen::Index n = k->rows();
-  double mu = es.eigenvalues()(n - 1);  // ascending -> largest last
-  Eigen::VectorXcd v = es.eigenvectors().col(n - 1);
-  // Bauer-Fike (Hermitian): |mu_exact - mu| <= ||K v - mu v|| for normalized v.
+  Eigen::VectorXcd v = es.eigenvectors().col(n - 1);  // normalized
+  // Use the RAYLEIGH QUOTIENT mu = v^H K v as the value: it is the optimal estimate
+  // for this v (error O(eps^2)), which is what makes the Kato-Temple bound rho^2/gap
+  // rigorous — an arbitrary eigenvalue estimate (error O(eps)) would violate it.
+  const double mu = (v.adjoint() * (*k) * v)(0, 0).real();
+  const double rho = ((*k) * v - mu * v).norm();  // residual (Bauer-Fike radius)
+
+  // Rigorous eigenvalue ENCLOSURE (D-B). The bare residual only bounds the distance
+  // to *some* eigenvalue. To certify mu is the *largest* and tighten the bound, use
+  // Kato-Temple with the gap to the next eigenvalue: if the residual is smaller than
+  // that gap, the extreme eigenvalue is isolated and |lambda_max - mu| <= rho^2/gap.
+  // A degenerate / near-degenerate top (gap <= rho) cannot be isolated -> only a
+  // conjectural residual bound (enclosed = 0).
+  const double gap = (n >= 2) ? (mu - es.eigenvalues()(n - 2))
+                              : std::numeric_limits<double>::infinity();
   rep.value = mu;
-  rep.bound = ((*k) * v - mu * v).norm();
+  if (rho < gap) {
+    rep.bound = (gap == std::numeric_limits<double>::infinity()) ? rho : (rho * rho) / gap;
+    rep.enclosed = 1;  // rigorously the isolated largest eigenvalue
+  } else {
+    rep.bound = rho;   // (near-)degenerate top: residual only, conjectural
+    rep.enclosed = 0;
+  }
   rep.status = DFPT_OK;
   rep.ok = 1;
   Mat vm = v;
@@ -87,7 +106,7 @@ SpectralReport dfpt_eliashberg_max_eig(void* arena, uint64_t id, uint64_t kernel
 
 SpectralReport dfpt_dyn_stability(void* arena, uint64_t id, uint64_t dyn_matrix,
                                   double tol) {
-  SpectralReport rep{DFPT_NOT_CONVERGED, 0.0, -1.0, 0};
+  SpectralReport rep{DFPT_NOT_CONVERGED, 0.0, -1.0, 0, 0};
   Arena* ar = static_cast<Arena*>(arena);
   Mat* d = ar->get(dyn_matrix);
   if (!d) {

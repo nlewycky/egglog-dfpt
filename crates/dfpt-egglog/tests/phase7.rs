@@ -19,8 +19,11 @@ fn egglog_target_decided_and_clause_classed_by_regime() {
         let g0 = b.scalar(1.0, 0.0).unwrap();
         let lambda = b.lambda_eph(&[(1.2, g0)]).unwrap();
         b.register_named("lambda", &lambda);
-        // A Hermitian Eliashberg kernel for the conjectural (numerical) path.
-        let kel = b.dense("Kel", 2, 2, &[0.5, 0.2, 0.2, 1.3]).unwrap();
+        // A Hermitian Eliashberg kernel for the conjectural (numerical) path. Its top
+        // eigenvalue is DEGENERATE (diag(1.3, 1.3)), so it cannot be rigorously
+        // isolated — the path stays conjectural (D-B: an *isolated* max would instead
+        // be EliashbergEnclosed and sound).
+        let kel = b.dense("Kel", 2, 2, &[1.3, 0.0, 0.0, 1.3]).unwrap();
         b.register_named("Kel", &kel);
     }
 

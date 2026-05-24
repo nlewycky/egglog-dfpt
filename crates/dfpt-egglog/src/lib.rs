@@ -13,6 +13,7 @@
 
 use std::sync::{Arc, Mutex};
 
+pub mod cdcl;
 pub mod materials;
 pub mod symmetry;
 pub mod theory;

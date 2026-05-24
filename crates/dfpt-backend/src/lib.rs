@@ -32,6 +32,11 @@ impl SpectralReport {
     pub fn inclusion(&self) -> Option<f64> {
         (self.bound >= 0.0).then_some(self.bound)
     }
+    /// Whether `value` is a **rigorously enclosed** isolated extreme eigenvalue
+    /// (Kato-Temple): the certificate is sound, not just a residual heuristic (D-B).
+    pub fn is_enclosed(&self) -> bool {
+        self.enclosed != 0
+    }
 }
 
 /// Which `tc` derivation produced a value, hence the strongest D5b clause class it
@@ -45,15 +50,20 @@ pub enum TcRegime {
     /// Allen-Dynes where the formula is not valid/monotone (denominator ≤ 0):
     /// only **conjectural** clauses.
     NonMonotone,
-    /// A full numerical Eliashberg eigenvalue solve: non-monotone, so
-    /// **conjectural** unless backed by a residual/eigenvalue enclosure (D5b).
+    /// A full numerical Eliashberg eigenvalue solve whose extreme eigenvalue is
+    /// (near-)degenerate, so it cannot be isolated: **conjectural** (D5b).
     EliashbergNumerical,
+    /// A full numerical Eliashberg solve whose extreme eigenvalue is **rigorously
+    /// enclosed** (Kato-Temple, the isolated case) — the "✓ if invested in" row of
+    /// the D5b table: a per-point Tc verdict through it is **sound** (D-B).
+    EliashbergEnclosed,
 }
 
 impl TcRegime {
-    /// Whether this regime can carry a *sound* (permanently pruning) D5b clause.
+    /// Whether this regime can carry a *sound* (permanently pruning) D5b verdict:
+    /// the analytic monotone path, or a rigorously enclosed Eliashberg eigenvalue.
     pub fn is_sound(&self) -> bool {
-        matches!(self, TcRegime::AllenDynesMonotone)
+        matches!(self, TcRegime::AllenDynesMonotone | TcRegime::EliashbergEnclosed)
     }
 }
 
@@ -212,6 +222,12 @@ pub trait Backend {
     /// phonon-frequency weights `wᵢ = 2/ω_i` (Phase 7). A scalar handle; the float
     /// stays in the backend (D1b).
     fn lambda_eph(&mut self, terms: &[(f64, Handle)]) -> Result<Handle>;
+    /// Certified Farkas-style upper bound on the coupling: `λ ≤ Σ_i wᵢ(|gᵢ|² + δᵢ)`,
+    /// where each `δᵢ ≥ 0` is a per-mode enclosure on `|gᵢ|²` (in a full pipeline,
+    /// propagated from that mode's Sternheimer error bound, B1). A nonneg-sum
+    /// certificate: when this bound is `< λ*`, `λ < λ*` holds **soundly**; if the
+    /// error band straddles `λ*` the verdict is only conjectural (D-B/B3, D5b).
+    fn lambda_eph_bound(&mut self, terms: &[(f64, Handle, f64)]) -> Result<Handle>;
     /// Allen-Dynes `Tc` taking `λ` as a **handle** (the backend-computed coupling),
     /// keeping it opaque to egglog (D1b). Records the [`TcRegime`] of the result so
     /// D5b knows the clause class it can support (Phase 7).

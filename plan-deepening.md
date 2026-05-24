@@ -21,8 +21,13 @@
 - **Identity/cache**: content-addressed store with a **scalar** `Level` and `>=`
   reuse (`store.rs::level_from_tol`) — tolerance only, no multi-dimensional quality.
 - **Provenance/proofs**: provenance DAG retained per id; `proof_object` + rendering.
-- **Tc**: regime-tagged (`TcRegime`), Eliashberg path unconditionally conjectural.
+- **Tc**: regime-tagged (`TcRegime`). The Eliashberg path is now sound when its
+  extreme eigenvalue is rigorously enclosed (Kato–Temple, D-B/B2), conjectural when
+  (near-)degenerate. Allen-Dynes monotone path is sound by inversion.
 - **Theory solver**: D5b `explain` interface over an **additive-λ toy** model.
+- **CDCL(T) search**: an outer search (`cdcl.rs`) drives the theory solver —
+  propagation prunes subtrees, conflicts learn nogoods, CEGAR refines conjectural
+  clauses (D-F done). The screen does far fewer solves than brute force.
 - **Toys everywhere**: 1D glide chain, site-basis Hermitian matrices, abelian C4
   for the operator reduction, additive λ. No real pseudopotentials, no QE.
 - **Open seams** (designed, not built): D9 morphism algebra, D1-layer-3 quality
@@ -70,7 +75,7 @@ kernel. GPU FP64 is the throughput path, CPU the accuracy reference.
 
 ---
 
-## D-B. Proof-producing numerics (D5b) — *the ambitious core, high risk*
+## D-B. Proof-producing numerics (D5b) — *the ambitious core* ✅ DONE (toy-scale)
 
 **Why.** `plan.md` §7 names this "THE hard problem." Today the Sternheimer error
 bound needs a **caller-supplied** `gap_lower` (`store.rs::solve_sternheimer`), and
@@ -79,19 +84,30 @@ make D5b lemmas sound at the floating-point bottom, the kernels must produce
 rigorous a-posteriori enclosures.
 
 **Build.**
-- **B1 — self-certifying Sternheimer.** Derive a *rigorous* lower bound on the
-  deflated operator's smallest eigenvalue from the data (verified Gershgorin /
-  Kato–Temple / Lanczos bound on `P_c(H−ε)P_c + P_v`) instead of trusting
-  `gap_lower`. The verified residual is already computed (`sternheimer.cc`); only
-  the rigorous `lambda_min` is missing.
-- **B2 — rigorous Eliashberg inclusion.** Replace the residual heuristic
-  (`‖Kv−μv‖`, which assumes a perfectly normalized computed `v`) with a verified
-  two-sided enclosure (Kato–Temple with a rigorous gap). When tight enough,
-  `eliashberg_max_eig` **upgrades** its `TcRegime` from `EliashbergNumerical` to a
-  sound class — wiring straight into Phase-7 tagging and the Phase-8b `cert_class`.
-- **B3 — end-to-end Farkas bound.** The `λ < λ*` nonneg-sum certificate (today
-  arithmetic in the theory toy) becomes a real artifact: per-mode `b_qν` carry
-  their own enclosures and the sum bound is certified.
+- **B1 — self-certifying Sternheimer.** ✅ DONE. With no caller `gap_lower`,
+  `solve_sternheimer` derives `lambda_min` itself — it forms the deflated operator
+  `A = P_c(H−ε)P_c + P_v` and takes its smallest eigenvalue — so the a-posteriori
+  bound `‖x−x*‖ ≤ ‖r‖/λ_min` is produced without trusting a caller. (Forming `A` is
+  an O(n³) *certificate* cost separate from the matrix-free solve; the matrix-free
+  verified-Lanczos lower bound for large systems is the remaining step.) Test:
+  `gap_lower = None` self-certifies and the bound dominates the true error.
+- **B2 — rigorous Eliashberg inclusion.** ✅ DONE. `eliashberg_max_eig` now uses the
+  **Rayleigh quotient** `μ = vᴴKv` (error O(ε²), the value that makes the bound
+  rigorous) and a **Kato–Temple** enclosure `ρ²/gap` using the gap to the next
+  eigenvalue. An **isolated** max (gap > residual) is rigorously enclosed →
+  `TcRegime::EliashbergEnclosed` (`is_sound() == true`); a **(near-)degenerate** max
+  cannot be isolated → `EliashbergNumerical` (conjectural). So the sound/conjectural
+  split is now *structural* (isolated vs degenerate), exactly the D5b "✓ if invested
+  in" row. Wired into `SpectralReport.enclosed`, the Phase-7 regime tag, and the
+  per-point verdict the Phase-8b cert reads. (Note: an enclosed eigenvalue makes a
+  *per-point* Tc verdict sound; a *region* clause over the non-monotone λ→Tc map
+  stays conjectural — a separate, honest limitation.)
+- **B3 — end-to-end Farkas bound.** ✅ DONE. `lambda_eph_bound` computes a certified
+  upper bound `λ ≤ Σ wᵢ(|gᵢ|² + δᵢ)` where each `δᵢ ≥ 0` is a per-mode enclosure on
+  `|gᵢ|²` (propagated from that mode's B1 Sternheimer error bound in a full pipeline).
+  The nonneg-sum certificate is sound: `bound < λ* ⇒ λ < λ*` permanently; a `λ*` inside
+  the error band `[λ, bound]` is only conjectural (needs tighter enclosures or a real
+  solve). Test: the bound rigorously dominates the true λ and gates soundly.
 
 **Test.** The Phase-8b certificate-class-integrity test *flips*: an
 Eliashberg-derived lemma becomes **sound** exactly when the enclosure is invested
@@ -196,12 +212,21 @@ backjumping, clause DB, CEGAR refinement of conjectural clauses) is not built. T
 plan calls it "off-the-shelf," but a working screening demo needs it.
 
 **Build.**
-- **F1 — a minimal CDCL(T) driver** over the discrete material features, calling
-  `DfptTheory::propagate`/`explain_conflict`, learning lemmas, backjumping.
-- **F2 — the CEGAR refinement half**: a *conjectural* clause that wrongly prunes a
-  succeeding candidate is shrunk on the counterexample; sound clauses prune
-  permanently (the §6 soundness obligation).
-- **F3 — an end-to-end screening run** over a small material space.
+- **F1 — CDCL(T) driver.** ✅ DONE (`cdcl.rs`). DFS over feature decisions calling
+  `DfptTheory::propagate` (sound surrogate prune before any solve) and
+  `explain_conflict` (minimal core → persistent **nogood**); learned clauses prune
+  symmetric subtrees; conflict-directed backjumping returns the core's deepest level.
+- **F2 — CEGAR refinement.** ✅ DONE. SOUND clauses prune permanently; `cegar_refine`
+  re-verifies each CONJECTURAL clause with the authoritative solve (probing the
+  strongest completion — rigorous for the monotone-additive λ) and drops it on a
+  counterexample. Test: a conjectural over-prune is detected and refined; no sound
+  clause ever excludes a real solution.
+- **F3 — end-to-end screen.** ✅ DONE (`examples/cdcl_screen.rs`, `tests/cdcl.rs`).
+  On an 81-candidate space the search does **15 authoritative solves vs 81** brute
+  force (22 subtrees pruned by theory propagation), finds exactly the brute-force
+  solution set, and CEGAR recovers a conjecturally over-pruned region. 86 tests green.
+  (Backjumps don't fire on the monotone-additive toy — propagation already prunes at
+  the shallowest refuting level — but the mechanism is in place for non-monotone Ts.)
 - **F4 — salience-ranked narration & extraction** *(a focusing heuristic, deferred
   behind correctness)*. Today the proof object's `because_chain` narrates **every**
   operand branch — complete and correct, but verbose; and `explain_conflict` builds

@@ -37,15 +37,19 @@ typedef struct SolveReport {
 } SolveReport;
 
 // Result of a spectral kernel with an a-posteriori certificate (D5b).
-// eliashberg: value = largest eigenvalue, bound = residual eigenvalue-inclusion
-//   radius (Bauer-Fike, Hermitian: |λ_exact − value| ≤ bound), ok = converged.
-// dyn-stability: value = smallest eigenvalue, ok = (value ≥ −tol), and the
+// eliashberg: value = largest eigenvalue; bound = certified inclusion radius
+//   (|λ_exact − value| ≤ bound) — a tight Kato-Temple radius ρ²/gap when the max is
+//   isolated (enclosed=1), else the looser Bauer-Fike residual ρ (enclosed=0);
+//   ok = converged. dyn-stability: value = smallest eigenvalue, ok = (value ≥ −tol),
 //   stored eigenvector is the soft-mode witness when unstable.
 typedef struct SpectralReport {
   int status;     // DfptStatus
   double value;   // the eigenvalue of interest
-  double bound;   // certified inclusion radius (eliashberg) / residual
+  double bound;   // certified inclusion radius |λ_exact − value| ≤ bound
   int ok;         // predicate outcome (converged / stable)
+  int enclosed;   // 1 if value is a RIGOROUSLY isolated/enclosed eigenvalue (D-B):
+                  // a Kato-Temple two-sided enclosure proving it is the extreme one.
+                  // 0 if the extreme eigenvalue is (near-)degenerate -> conjectural.
 } SpectralReport;
 
 // Scalar-only view of a stored tensor (never the full contents).

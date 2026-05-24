@@ -691,6 +691,15 @@ impl Backend for CpuBackend {
         self.weighted_reduce(&squared)
     }
 
+    fn lambda_eph_bound(&mut self, terms: &[(f64, Handle, f64)]) -> Result<Handle> {
+        // Certified upper bound = Σ w|g|^2 (the value) + Σ w·δ (the nonneg-sum slack).
+        let vterms: Vec<(f64, Handle)> = terms.iter().map(|&(w, g, _)| (w, g)).collect();
+        let lam = self.lambda_eph(&vterms)?;
+        let slack: f64 = terms.iter().map(|&(w, _, d)| w * d).sum();
+        let slack_h = self.scalar(slack, 0.0)?;
+        self.add(&lam, &slack_h)
+    }
+
     fn allen_dynes_h(&mut self, lambda: &Handle, mu_star: f64, omega_log: f64) -> Result<Handle> {
         // tc identity tracks the lambda *handle* (provenance), not its float value.
         let li = lambda.id;
@@ -727,9 +736,15 @@ impl Backend for CpuBackend {
         let guard = Arc::new(ManagedTensor::new(self.arena.clone(), id));
         self.entries.insert(id, Entry { guard, kind: Kind::Wavefunction, level: Level::default() });
         self.spectral_reports.insert(id, rep);
-        // The Eliashberg eigenvalue path is numerical and non-monotone (D5b): tag it
-        // conjectural unless a residual/eigenvalue enclosure is invested in.
-        self.tc_regime.insert(id, TcRegime::EliashbergNumerical);
+        // D5b certificate gradient (D-B): a rigorously enclosed (isolated) extreme
+        // eigenvalue carries a SOUND per-point verdict; a (near-)degenerate top is
+        // only conjectural.
+        let regime = if rep.is_enclosed() {
+            TcRegime::EliashbergEnclosed
+        } else {
+            TcRegime::EliashbergNumerical
+        };
+        self.tc_regime.insert(id, regime);
         Ok((Handle { kind: Kind::Wavefunction, id }, rep))
     }
 
