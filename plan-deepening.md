@@ -140,18 +140,39 @@ before the GPU port A4, which is blocked locally by CUDA 12.4 < Blackwell sm_120
   the cosine potential lowers the ground state below the bare kinetic minimum (the
   nearly-free-electron gap). (Matrix-free FFT at realistic 3D sizes still wants A4's
   cuFFT + the sparse-G↔dense-grid `igk` map — a C2 item.)
-- **C2 — align symmetry conventions with QE exactly**: 🔶 STARTED
-  (`backend/tests/planewave_qe.rs`). The PW-basis conventions are pinned against a real
-  `pw.x` run (Si FCC): exact G-counts **169** (wfc@Γ, ecutwfc=12 Ry) and **1459**
-  (density, ecutrho=48 Ry = 4×), the free-electron kinetic ladder, the `2,3,5`-smooth
-  FFT rule — catching the silent factor-of-½ / missing-4× cutoff bugs. REMAINING: the
-  Seitz fractional-translation phase / `igk` FFT-grid index map / `rotate_wfc` gauge
-  (the Phase-4 nonsymmorphic guard extended to QE).
+- **C2 — align symmetry conventions with QE exactly**: ✅ DONE. (i) PW-basis
+  cutoff conventions pinned vs a real `pw.x` Si-FCC run (`tests/planewave_qe.rs`): exact
+  G-counts **169** (wfc@Γ) / **1459** (density, 4×), free-electron ladder, `2,3,5`-smooth
+  FFT rule — catching the factor-of-½ / missing-4× bugs. (ii) The **`igk`/FFT-grid index
+  map** (`PlaneWaveBasis::fft_map` + a 3D FFT kernel `fft3`, `tests/fft_grid_map.rs`):
+  the QE `nl` scatter from the sparse G-basis to the dense FFT box, validated
+  **injective** at adequate dims and **aliasing** when the box is too small (the silent
+  wrong-answer bug, and why the density grid must hold the full sphere); scatter→ifft3→
+  fft3→gather round-trips; a real V(r) gives a Hermitian operator — generalizing the
+  matrix-free local potential to real 3D systems. (iii) Seitz phase + time-reversal:
+  validated in 1D (`tests/seitz.rs`, Phase-4 + D3). (iv) The **`rotate_wfc` Seitz gauge
+  on the 3D G-grid** (`PlaneWaveBasis::seitz_matrix`, `tests/rotate_wfc.rs`): the G→SG
+  permutation (integer point op on Miller indices) + the fractional-translation phase
+  `e^{-i2π(k+SG)·τ}` (crystallographic convention). Validated: the operator is unitary
+  and commutes with the kinetic T; a glide `{Mx|(0,0,½)}`-symmetric potential
+  `V=sin(2πx)sin(2πz)` gives `[U_glide, H]=0` only **with** the phase — the plain mirror
+  (`τ=0`) does NOT commute, so the nonsymmorphic-phase guard now holds in 3D with a
+  genuine G-permutation (the silent wrong-answer bug §7 flags). *(Bit-for-bit against a
+  QE wavefunction dump would additionally pin QE's exact storage/igk ordering — a
+  separate binary-I/O step; the physics convention is validated here.)*
 - **C3 — a QE FFI or a frozen QE reference dataset**: 🔶 STARTED. Frozen `pw.x` Si SCF
-  reference captured (`references/qe_si_scf.in`, total energy −15.614 Ry, grid numbers
-  above). REMAINING: a small phonon at a q-point (`ph.x`), and the α²F→λ→Tc path
-  (`alpha2f.x`) for a real superconductor (lead — `pb_s.UPF` is present) to replace the
-  frozen `materials.rs` literature reference with a QE-derived one.
+  reference captured (`references/qe_si_scf.in`, −15.614 Ry, grid numbers above). The
+  **superconductivity pipeline is built + validated**: `eliashberg_moments` (default
+  trait method) turns a tabulated α²F(ω) into `(λ, ω_log, ω̄₂)` — `λ=2∫α²F/ω`,
+  `ω_log=exp[(2/λ)∫(α²F/ω)lnω]` — bridging a (QE) el-ph spectrum to `allen_dynes`.
+  Validated analytically (constant box: `λ=2C·ln(ω2/ω1)`, `ω_log=√(ω1ω2)`; narrow peak
+  ⇒ Einstein) and on **lead**: a physically-shaped two-peak Pb α²F gives λ=1.583,
+  ω_log=59.7 K, **Tc=7.15 K** (experiment 7.2 K) — *deriving* the (λ, ω_log) that
+  `materials.rs` hard-codes (1.55, 61.26 K) rather than asserting them
+  (`tests/a2f_pipeline.rs`). REMAINING: source α²F from a **converged QE el-ph run**
+  (a `ph.x` `electron_phonon` + `matdyn la2F` chain for Pb — runs on this box for the
+  SCF; the converged el-ph double-delta is a cloud-scale compute) to replace the
+  literature-shaped α²F with a QE-derived one.
 
 **Test.** Phonon frequency / dynamical-matrix eigenvalue vs QE within tolerance;
 the e-ph vertex against a QE `elph` reference; handle-id determinism across the

@@ -92,6 +92,7 @@ extern "C" {
     ) -> c_int;
     pub fn dfpt_identity(arena: *mut c_void, id: u64, n: i64) -> c_int;
     pub fn dfpt_fft(arena: *mut c_void, id: u64, x: u64, inverse: c_int) -> c_int;
+    pub fn dfpt_fft3(arena: *mut c_void, id: u64, x: u64, n1: i64, n2: i64, n3: i64, inverse: c_int) -> c_int;
     pub fn dfpt_adjoint(arena: *mut c_void, id: u64, a: u64) -> c_int;
     pub fn dfpt_conjugate(arena: *mut c_void, id: u64, s: u64, o: u64) -> c_int;
     pub fn dfpt_apply_symmetry(

@@ -624,6 +624,20 @@ impl Backend for CpuBackend {
         })
     }
 
+    fn fft3(&mut self, x: &Handle, dims: [usize; 3], inverse: bool) -> Result<Handle> {
+        let xi = x.id;
+        let (n1, n2, n3) = (dims[0] as i64, dims[1] as i64, dims[2] as i64);
+        let inv = i32::from(inverse);
+        let mut extra = Vec::with_capacity(25);
+        for d in dims {
+            extra.extend_from_slice(&(d as u64).to_le_bytes());
+        }
+        extra.push(inv as u8);
+        self.intern("fft3", Kind::Vector, &[xi], Level::default(), &extra, move |ar, id| unsafe {
+            ffi::dfpt_fft3(ar, id, xi, n1, n2, n3, inv)
+        })
+    }
+
     fn adjoint(&mut self, a: &Handle) -> Result<Handle> {
         let x = a.id;
         self.intern("adjoint", a.kind, &[x], Level::default(), &[], move |ar, id| unsafe {

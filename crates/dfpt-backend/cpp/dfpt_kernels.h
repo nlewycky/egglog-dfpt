@@ -177,6 +177,8 @@ int dfpt_block_offdiag_norm(void* arena, uint64_t id, uint64_t A,
 // In-place over a column vector (n x 1). inverse=0 forward, inverse!=0 inverse
 // (1/n normalized). Stores the transform under `id`.
 int dfpt_fft(void* arena, uint64_t id, uint64_t x, int inverse);
+int dfpt_fft3(void* arena, uint64_t id, uint64_t x, long long n1, long long n2,
+              long long n3, int inverse);
 
 // ---- matrix-free Sternheimer solve (step 4) ----
 // Solve (H - eps) x = -P_c b in the conduction subspace defined by the occupied

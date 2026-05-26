@@ -175,6 +175,12 @@ pub trait Backend {
     fn fft(&mut self, x: &Handle) -> Result<Handle>;
     /// Inverse FFT (1/n normalized) of a column vector.
     fn ifft(&mut self, x: &Handle) -> Result<Handle>;
+    /// 3D FFT (D-C C2) of a flattened row-major `(n1,n2,n3)` column vector — the dense
+    /// plane-wave FFT box. `inverse` carries the full `1/(n1·n2·n3)` normalization.
+    /// The real-space grid a wavefunction is scattered onto (via
+    /// [`PlaneWaveBasis::fft_map`](crate::PlaneWaveBasis::fft_map)) to apply a local
+    /// potential for a real 3D system.
+    fn fft3(&mut self, x: &Handle, dims: [usize; 3], inverse: bool) -> Result<Handle>;
     /// Apply a **local** (real-space-diagonal) potential to a wavefunction via the FFT
     /// dual-space path (D-C C1): `ψ(G) → ifft → ψ(r), then V(r)·ψ(r), then fft → (Vψ)(G)`.
     /// `psi` is the wavefunction in the plane-wave (G) basis; `v_real` is the potential
@@ -245,6 +251,35 @@ pub trait Backend {
     /// Allen-Dynes `Tc(λ, μ*, ω_log)` as a scalar handle. Analytic and monotone
     /// in λ in the weak/intermediate regime — the sound-clause path (D5b).
     fn allen_dynes(&mut self, lambda: f64, mu_star: f64, omega_log: f64) -> Result<Handle>;
+    /// Allen-Dynes moments of a tabulated Eliashberg spectral function α²F(ω) — the
+    /// bridge from a (QE) phonon/el-ph calculation to `allen_dynes`. Returns
+    /// `(λ, ω_log, ω̄₂)` where
+    ///   `λ      = 2 ∫ α²F(ω)/ω dω`               (the coupling constant),
+    ///   `ω_log  = exp[(2/λ) ∫ (α²F/ω) ln ω dω]`  (logarithmic average, Allen-Dynes),
+    ///   `ω̄₂     = [(2/λ) ∫ α²F·ω dω]^½`          (second-moment average).
+    /// `omega`/`a2f` sample α²F on an ascending frequency grid (units carried through
+    /// to `ω_log`/`ω̄₂`); `α²F(0)=0` and any `ω≤0` sample contributes nothing to the
+    /// `1/ω` integrals. Trapezoidal quadrature. A pure host-side reduction over the
+    /// samples (no tensor op), so it is a default method shared by every backend.
+    fn eliashberg_moments(&self, omega: &[f64], a2f: &[f64]) -> (f64, f64, f64) {
+        assert_eq!(omega.len(), a2f.len(), "omega and a2f must have equal length");
+        let (mut i0, mut ilog, mut i2) = (0.0, 0.0, 0.0);
+        for i in 0..omega.len().saturating_sub(1) {
+            let (w0, w1) = (omega[i], omega[i + 1]);
+            let dw = w1 - w0;
+            let g0 = if w0 > 0.0 { a2f[i] / w0 } else { 0.0 };
+            let g1 = if w1 > 0.0 { a2f[i + 1] / w1 } else { 0.0 };
+            let l0 = if w0 > 0.0 { g0 * w0.ln() } else { 0.0 };
+            let l1 = if w1 > 0.0 { g1 * w1.ln() } else { 0.0 };
+            i0 += 0.5 * dw * (g0 + g1);
+            ilog += 0.5 * dw * (l0 + l1);
+            i2 += 0.5 * dw * (a2f[i] * w0 + a2f[i + 1] * w1);
+        }
+        let lambda = 2.0 * i0;
+        let omega_log = if i0 > 0.0 { (ilog / i0).exp() } else { 0.0 };
+        let omega_2 = if i0 > 0.0 { (i2 / i0).sqrt() } else { 0.0 };
+        (lambda, omega_log, omega_2)
+    }
     /// `|g|²` of a scalar e-ph vertex (Phase 6 output) as a scalar handle.
     fn abs2(&mut self, g: &Handle) -> Result<Handle>;
     /// Electron-phonon coupling `λ = Σ_i wᵢ |gᵢ|²` from the e-ph vertices and their
