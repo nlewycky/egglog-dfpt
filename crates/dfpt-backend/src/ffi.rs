@@ -121,6 +121,10 @@ extern "C" {
         handles: *const u64,
         n: usize,
     ) -> c_int;
+    pub fn dfpt_superfluid_weight(arena: *mut c_void, id: u64, delta: u64) -> c_int;
+    pub fn dfpt_project_cutoff(arena: *mut c_void, id: u64, src: u64, keep: i64) -> c_int;
+    pub fn dfpt_tensor_dims(arena: *mut c_void, id: u64, rows: *mut i64, cols: *mut i64) -> c_int;
+    pub fn dfpt_tensor_read(arena: *mut c_void, id: u64, re: *mut f64, im: *mut f64, n: usize) -> c_int;
     pub fn dfpt_eph_vertex(
         arena: *mut c_void,
         id: u64,

@@ -202,6 +202,79 @@ impl CpuBackend {
         self.arena.0
     }
 
+    /// Read a tensor's full complex data out of the arena (row-major), for disk
+    /// persistence (D-E E3). Returns `(rows, cols, re, im)`.
+    pub fn read_tensor(&self, h: &Handle) -> Result<(usize, usize, Vec<f64>, Vec<f64>)> {
+        let (mut r, mut c) = (0i64, 0i64);
+        let st = unsafe { ffi::dfpt_tensor_dims(self.raw(), h.id, &mut r, &mut c) };
+        if st != 0 {
+            return Err(BackendError::Kernel { op: "tensor_dims", status: st });
+        }
+        let n = (r * c) as usize;
+        let (mut re, mut im) = (vec![0.0; n], vec![0.0; n]);
+        let st = unsafe { ffi::dfpt_tensor_read(self.raw(), h.id, re.as_mut_ptr(), im.as_mut_ptr(), n) };
+        if st != 0 {
+            return Err(BackendError::Kernel { op: "tensor_read", status: st });
+        }
+        Ok((r as usize, c as usize, re, im))
+    }
+
+    /// Inject a tensor under a *known* content id (D-E E3 reload path): write the data
+    /// into the arena and register a cache entry, bypassing the kernel and the
+    /// provenance-derived id. The id must be the one the tensor was originally
+    /// content-addressed under, so a later re-derivation of the same expression is a
+    /// cache hit. Idempotent: re-injecting an existing id refreshes its data/level.
+    pub fn inject(
+        &mut self,
+        content_id: u64,
+        kind: Kind,
+        level: Level,
+        rows: usize,
+        cols: usize,
+        re: &[f64],
+        im: &[f64],
+    ) -> Handle {
+        unsafe {
+            ffi::dfpt_make_dense_complex(
+                self.raw(),
+                content_id,
+                rows as i64,
+                cols as i64,
+                re.as_ptr(),
+                im.as_ptr(),
+                re.len(),
+            );
+        }
+        let guard = Arc::new(ManagedTensor::new(self.arena.clone(), content_id));
+        self.entries.insert(content_id, Entry { guard, kind, level });
+        Handle { kind, id: content_id }
+    }
+
+    /// D-E E3 eviction policy: drop cache entries that are *cheap to recompute* — pure
+    /// derived ops with operands (add, mul, matmul, projections, …) — while preserving
+    /// the expensive base solves and the input leaves. Re-deriving an evicted op is a
+    /// cache miss that recomputes it; the preserved solves stay cache hits. This keeps
+    /// the arena bounded without throwing away the costly work (§7 risk). Returns the
+    /// number of entries evicted. Sound because the evicted ops are pure functions of
+    /// their (retained or re-derivable) operands.
+    pub fn evict_recomputable(&mut self) -> usize {
+        const EXPENSIVE: &[&str] = &["scf_linear", "sternheimer", "eliashberg_max_eig", "eig_state"];
+        let victims: Vec<u64> = self
+            .entries
+            .keys()
+            .copied()
+            .filter(|id| match self.provenance.get(id) {
+                // Leaf (input data) or injected (no provenance): not recomputable -> keep.
+                None => false,
+                Some((op, operands)) => !operands.is_empty() && !EXPENSIVE.contains(op),
+            })
+            .collect();
+        for id in &victims {
+            self.entries.remove(id);
+        }
+        victims.len()
+    }
+
     /// Snapshot a cached value before a recompute overwrites it, so the divergence
     /// tripwire can compare. Only meaningful when the existing entry is a real
     /// (level > 0) result; a level-0 entry is either a pure leaf (never recomputed)
@@ -630,6 +703,16 @@ impl Backend for CpuBackend {
         })
     }
 
+    fn project_cutoff(&mut self, src: &Handle, keep: usize) -> Result<Handle> {
+        let si = src.id;
+        let k = keep as i64;
+        // `keep` changes the result -> semantic, folded into identity.
+        let extra = (keep as u64).to_le_bytes();
+        self.intern("project_cutoff", src.kind, &[si], Level::default(), &extra, move |ar, id| unsafe {
+            ffi::dfpt_project_cutoff(ar, id, si, k)
+        })
+    }
+
     fn diag(&mut self, x: &Handle) -> Result<Handle> {
         let xi = x.id;
         self.intern("diag", Kind::Matrix, &[xi], Level::default(), &[], move |ar, id| unsafe {
@@ -655,6 +738,13 @@ impl Backend for CpuBackend {
         let sizes_k = sizes.clone();
         self.intern("block_offdiag_norm", Kind::Scalar, &[aid], Level::default(), &extra, move |ar, id| unsafe {
             ffi::dfpt_block_offdiag_norm(ar, id, aid, sizes_k.as_ptr(), sizes_k.len())
+        })
+    }
+
+    fn superfluid_weight(&mut self, delta: &Handle) -> Result<Handle> {
+        let di = delta.id;
+        self.intern("superfluid_weight", Kind::Scalar, &[di], Level::default(), &[], move |ar, id| unsafe {
+            ffi::dfpt_superfluid_weight(ar, id, di)
         })
     }
 

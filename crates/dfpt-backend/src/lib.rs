@@ -11,14 +11,20 @@
 //! except as a [`ScalarSummary`].
 
 mod ffi;
+mod persist;
+mod planewave;
 mod proof;
+mod quality;
 mod store;
 mod types;
 
 pub use ffi::{ScalarSummary, SolveReport, SpectralReport};
 pub use proof::{Certificate, ProofNode};
+pub use persist::{load_quality_cache, save_quality_cache};
+pub use planewave::PlaneWaveBasis;
+pub use quality::{QualityCache, ServeOutcome};
 pub use store::CpuBackend;
-pub use types::{Handle, Kind, Level};
+pub use types::{can_serve, Handle, Kind, Level, Quality, Serve};
 
 impl SpectralReport {
     pub fn converged(&self) -> bool {
@@ -169,6 +175,19 @@ pub trait Backend {
     fn fft(&mut self, x: &Handle) -> Result<Handle>;
     /// Inverse FFT (1/n normalized) of a column vector.
     fn ifft(&mut self, x: &Handle) -> Result<Handle>;
+    /// Apply a **local** (real-space-diagonal) potential to a wavefunction via the FFT
+    /// dual-space path (D-C C1): `ψ(G) → ifft → ψ(r), then V(r)·ψ(r), then fft → (Vψ)(G)`.
+    /// `psi` is the wavefunction in the plane-wave (G) basis; `v_real` is the potential
+    /// sampled on the real-space grid (a real column vector). This is the matrix-free
+    /// `O(N log N)` action of the convolution operator `V_{G,G'} = Ṽ(G−G')` — the way a
+    /// plane-wave code applies a local potential without forming the dense operator.
+    /// Default-composed from `ifft`/`diag`/`matmul`/`fft`, so every backend inherits it.
+    fn apply_local_potential(&mut self, psi: &Handle, v_real: &Handle) -> Result<Handle> {
+        let psi_r = self.ifft(psi)?;
+        let v_diag = self.diag(v_real)?;
+        let w_r = self.matmul(&v_diag, &psi_r)?;
+        self.fft(&w_r)
+    }
     /// Conjugate transpose `aᴴ` (the inverse of a unitary symmetry op, D4/D9).
     fn adjoint(&mut self, a: &Handle) -> Result<Handle>;
     /// Operator symmetry partner `S·O·Sᴴ` (the group action on an operator, D4).
@@ -198,6 +217,11 @@ pub trait Backend {
     /// Weighted sum `Σ_i wᵢ·termᵢ` over the irreducible set (Phase 5). Weight-
     /// generic: all weights 1 over the full mesh is the naive-sum oracle.
     fn weighted_reduce(&mut self, terms: &[(f64, Handle)]) -> Result<Handle>;
+    /// Cutoff-projection morphism (D-E): project a plane-wave field onto its first
+    /// `keep` coefficients (zero the higher-|G| ones), producing a NEW handle. Lets a
+    /// high-cutoff result serve a lower-cutoff demand. `keep` is an exact discrete
+    /// operand → part of identity.
+    fn project_cutoff(&mut self, src: &Handle, keep: usize) -> Result<Handle>;
     /// Diagonal matrix from a column vector: the local potential operator
     /// `ΔV = diag(Δv)` from a DFPT response (Phase 6).
     fn diag(&mut self, x: &Handle) -> Result<Handle>;
@@ -211,6 +235,11 @@ pub trait Backend {
     fn block_offdiag_norm(&mut self, a: &Handle, block_sizes: &[usize]) -> Result<Handle>;
     /// Electron-phonon vertex `g = ⟨ψ_out| ΔV |ψ_in⟩` (Phase 6), a scalar handle.
     fn eph_vertex(&mut self, psi_out: &Handle, dv: &Handle, psi_in: &Handle) -> Result<Handle>;
+    /// Superfluid stiffness `D_s = (1/N) Σ Re(conj(Δ_j)·Δ_{j+1})` of a pair-field ring
+    /// (D-G): the phase-coherence observable. `> 0` (uniform phase) is a rigid
+    /// condensate (Meissner if charged); `≈ 0` (incoherent phases) is a preformed-pair
+    /// / pseudogap state — pairing without phase order, **not** a superconductor.
+    fn superfluid_weight(&mut self, delta: &Handle) -> Result<Handle>;
 
     // ---- Tc / Eliashberg (Phase 7) ----
     /// Allen-Dynes `Tc(λ, μ*, ω_log)` as a scalar handle. Analytic and monotone

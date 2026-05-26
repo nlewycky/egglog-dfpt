@@ -87,9 +87,8 @@ fn arena_grows_and_store_retains() {
     let _s = b.add(&one, &two).unwrap();
     assert!(b.arena_size() > base, "tensors should be live in the arena");
 
-    // The store retains guards for caching even after handles drop; re-deriving
-    // the same expression is a pure cache hit (kernel runs only once).
-    drop((one, two, _s));
+    // The store retains its own guards for caching (independent of the POD handles);
+    // re-deriving the same expression is a pure cache hit (kernel runs only once).
     let one = b.scalar(11.0, 0.0).unwrap();
     let two = b.scalar(22.0, 0.0).unwrap();
     let _s = b.add(&one, &two).unwrap();

@@ -14,6 +14,7 @@
 use std::sync::{Arc, Mutex};
 
 pub mod cdcl;
+pub mod learn_persist;
 pub mod materials;
 pub mod symmetry;
 pub mod theory;
@@ -282,6 +283,18 @@ fn register_primitives(eg: &mut EGraph, backend: DynBackend) {
         let mut bk = self.ctx.lock().unwrap();
         let hx = bk.handle_of(x.id)?;
         bk.diag(&hx).ok().map(|h| EHandle::from(&h))
+    }});
+    // D-G: superfluid stiffness of the pair field — the phase-coherence observable.
+    add_primitive!(eg, "dfpt-superfluid-weight" = {backend.clone(): DynBackend} |delta: EHandle| -?> EHandle {{
+        let mut bk = self.ctx.lock().unwrap();
+        let hd = bk.handle_of(delta.id)?;
+        bk.superfluid_weight(&hd).ok().map(|h| EHandle::from(&h))
+    }});
+    // phase-coherent / rigid condensate: stiffness D_s > thresh (the Meissner
+    // signature once charged). The compare is the backend's (D1b).
+    add_primitive!(eg, "dfpt-stiff?" = {backend.clone(): DynBackend} |ds: EHandle, thresh: F| -?> () {{
+        let bk = self.ctx.lock().unwrap();
+        bk.scalar_above(ds.id, thresh.0.0).filter(|&s| s).map(|_| ())
     }});
 
     // ---- backend-owned solves (D2) ----

@@ -82,7 +82,7 @@ int dfpt_apply_symmetry(void* arena, uint64_t id, uint64_t psi, int s, double ta
 // largest-magnitude component (lowest index on a tie) is rotated to be
 // real-positive. report.value = eigenvalue, report.bound = ||H v - lambda v||.
 SpectralReport dfpt_eig_state(void* arena, uint64_t id, uint64_t h, long long band) {
-  SpectralReport rep{DFPT_NOT_CONVERGED, 0.0, -1.0, 0};
+  SpectralReport rep{DFPT_NOT_CONVERGED, 0.0, -1.0, 0, 0};
   Arena* ar = static_cast<Arena*>(arena);
   Mat* H = ar->get(h);
   if (!H) {

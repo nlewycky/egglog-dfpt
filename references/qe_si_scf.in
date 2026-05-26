@@ -1,0 +1,34 @@
+&control
+  calculation = 'scf'
+  prefix = 'si'
+  outdir = './out'
+  pseudo_dir = '/home/nicholas/q-e/atomic/examples/pseudo-LDA-0.5/'
+  verbosity = 'high'
+/
+&system
+  ibrav = 2
+  celldm(1) = 10.20
+  nat = 2
+  ntyp = 1
+  ecutwfc = 12.0
+/
+&electrons
+  conv_thr = 1.0d-6
+/
+ATOMIC_SPECIES
+  Si 28.086 Si.pz-vbc.UPF
+ATOMIC_POSITIONS alat
+  Si 0.00 0.00 0.00
+  Si 0.25 0.25 0.25
+K_POINTS automatic
+  2 2 2 0 0 0
+
+! ---------------------------------------------------------------------------
+! D-C C3 frozen reference. Run with the QE built at ~/q-e:
+!   ~/q-e/build/bin/pw.x -in qe_si_scf.in
+! pw.x (this build) reported, for ecutwfc=12 Ry (=> ecutrho=48 Ry):
+!   wavefunctions at Gamma: 169 plane waves   (|G|^2 <= 12 Ry)
+!   dense/charge-density grid: 1459 G-vectors, FFT dimensions (16,16,16)
+!   total energy = -15.61435400 Ry  (textbook Si LDA value)
+! Validated against crates/dfpt-backend/tests/planewave_qe.rs.
+! ---------------------------------------------------------------------------

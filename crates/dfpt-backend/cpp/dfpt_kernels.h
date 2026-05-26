@@ -119,6 +119,22 @@ SpectralReport dfpt_eliashberg_max_eig(void* arena, uint64_t id, uint64_t kernel
 SpectralReport dfpt_dyn_stability(void* arena, uint64_t id, uint64_t dyn_matrix,
                                   double tol);
 
+// ---- D-G order-parameter response: superfluid stiffness / Meissner ----
+// D_s = (1/N) Σ Re(conj(Δ_j) Δ_{j+1}) over a ring: phase coherence of the pair
+// field. >0 (uniform phase) = rigid condensate (Meissner if charged); ~0
+// (incoherent phases) = preformed pairs / pseudogap (no Meissner). The
+// discriminator the bare pairing instability (λ_max ≥ 1) misses.
+int dfpt_superfluid_weight(void* arena, uint64_t id, uint64_t delta);
+
+// ---- cutoff-projection morphism (D-E) ----
+// Project a plane-wave field onto the first `keep` coefficients (zero the rest):
+// the operator that lets a high-cutoff result serve a low-cutoff demand.
+int dfpt_project_cutoff(void* arena, uint64_t id, uint64_t src, long long keep);
+
+// ---- tensor read-out for disk persistence (D-E E3) ----
+int dfpt_tensor_dims(void* arena, uint64_t id, long long* rows, long long* cols);
+int dfpt_tensor_read(void* arena, uint64_t id, double* re, double* im, size_t n);
+
 // ---- weighted reduction (step 7) + e-ph vertex (step 8) ----
 int dfpt_weighted_reduce(void* arena, uint64_t id, const double* weights,
                          const uint64_t* handles, size_t n);

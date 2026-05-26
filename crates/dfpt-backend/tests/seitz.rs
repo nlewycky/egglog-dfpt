@@ -52,6 +52,13 @@ fn overlap(b: &mut CpuBackend, x: &Handle, y: &Handle, eye: &Handle) -> f64 {
     b.value_of(&g).norm
 }
 
+/// |<out|dV|in>|^2 — a single e-ph scattering weight (Phase 6).
+fn vmag2(b: &mut CpuBackend, out: &Handle, dv: &Handle, inp: &Handle) -> f64 {
+    let g = b.eph_vertex(out, dv, inp).unwrap();
+    let v = b.value_of(&g).norm;
+    v * v
+}
+
 #[test]
 fn nonsymmorphic_partner_needs_fractional_translation_phase() {
     let mut b = CpuBackend::new();
@@ -196,4 +203,96 @@ fn degenerate_multiplet_is_a_representation_space_not_independent_bands() {
     let s_psi_2 = b.matmul(&s, &psi_2).unwrap();
     let o2 = overlap(&mut b, &psi_2, &s_psi_2, &eye);
     assert!((o2 - 1.0).abs() < 1e-9, "non-degenerate band stays a single ray under S (o2={o2})");
+}
+
+// ----- D3: thread the Phase-4 degeneracy / time-reversal facts through Phase-5/6 -----
+
+#[test]
+fn degenerate_multiplet_eph_weight_is_the_basis_invariant_trace() {
+    // D3 (degeneracy → Phase-6 vertex): the e-ph scattering weight from a degenerate
+    // multiplet is the TRACE over the multiplet, T = Σ_{a,b} |<ψ_a|dV|ψ_b>|². The
+    // solver's choice of degenerate basis is a gauge (any D(S) rotation is as valid),
+    // so a physical weight MUST be invariant under it — and T is (it is ‖P dV P‖²_F).
+    // The band-DIAGONAL sum Σ_a |<ψ_a|dV|ψ_a>|² is NOT invariant, so band-by-band e-ph
+    // reasoning on a multiplet is unphysical. This carries the Phase-4 "multiplet is a
+    // representation space" fact into the Phase-6 contraction.
+    let mut b = CpuBackend::new();
+    let n = 3usize;
+    let h = b.dense("Hdeg6", n, n, &[1., 0., 0., 0., 1., 0., 0., 0., 3.]).unwrap();
+    // Real (Hermitian, TR-even) perturbation, distinct on the doublet so the diagonal
+    // sum is basis-sensitive.
+    let dv = b.dense("dV6", n, n, &[3., 0., 0., 0., 1., 0., 0., 0., 0.]).unwrap();
+    // The doublet-mixing unitary D(S) = blockdiag(rot(π/4), -1) (commutes with H).
+    let c = std::f64::consts::FRAC_1_SQRT_2;
+    let s = b.dense("Sdeg6", n, n, &[c, -c, 0., c, c, 0., 0., 0., -1.]).unwrap();
+
+    let (psi_a, _) = b.eig_state(&h, 0).unwrap();
+    let (psi_b, _) = b.eig_state(&h, 1).unwrap();
+    // A different orthonormal basis of the SAME doublet.
+    let phi_a = b.matmul(&s, &psi_a).unwrap();
+    let phi_b = b.matmul(&s, &psi_b).unwrap();
+
+    let trace = |b: &mut CpuBackend, a: &Handle, bb: &Handle, dv: &Handle| {
+        vmag2(b, a, dv, a) + vmag2(b, a, dv, bb) + vmag2(b, bb, dv, a) + vmag2(b, bb, dv, bb)
+    };
+    let diag = |b: &mut CpuBackend, a: &Handle, bb: &Handle, dv: &Handle| {
+        vmag2(b, a, dv, a) + vmag2(b, bb, dv, bb)
+    };
+
+    let t = trace(&mut b, &psi_a, &psi_b, &dv);
+    let t_rot = trace(&mut b, &phi_a, &phi_b, &dv);
+    assert!((t - t_rot).abs() < 1e-9, "multiplet e-ph trace must be D(S)-invariant: {t} vs {t_rot}");
+
+    let d = diag(&mut b, &psi_a, &psi_b, &dv);
+    let d_rot = diag(&mut b, &phi_a, &phi_b, &dv);
+    assert!(
+        (d - d_rot).abs() > 0.5,
+        "band-diagonal e-ph sum is basis-DEPENDENT (the bug it guards): {d} vs {d_rot}"
+    );
+}
+
+#[test]
+fn time_reversal_folds_the_ibz_weighted_reduction() {
+    // D3 (TR → Phase-5 reduction): for a TR-symmetric H, the star of k contains -k. The
+    // TR image Θψ_k (apply_symmetry) supplies the -k contribution with NO second solve,
+    // and the intraband vertex is TR-even (|g_{-k}| = |g_k|). A weighted IBZ sum (rep k,
+    // weight 2) then equals the full {k, -k} sum — the Phase-4 TR fact threaded into the
+    // weighted reduction, halving the expensive solves.
+    let mut b = CpuBackend::new();
+    let (nmax, k) = (3i64, 0.6);
+    let n = (2 * nmax + 1) as usize;
+    let hk = glide_h(&mut b, "Hk_fold", k, nmax, 1.0, 1.5);
+    let (psi_k, _) = b.eig_state(&hk, 0).unwrap();
+
+    // TR-even diagonal perturbation: a function of |m| (even under G -> -G), so the
+    // spatial part of Θ leaves it invariant and the intraband vertex is genuinely
+    // TR-even. (A G-asymmetric dV would NOT be TR-even — TR relates dV(G) to dV(-G).)
+    let mut dvd = vec![0.0; n * n];
+    for i in 0..n {
+        dvd[i * n + i] = ((i as i64 - nmax).abs() as f64) + 0.5;
+    }
+    let dv = b.dense("dV_fold", n, n, &dvd).unwrap();
+
+    let gk = b.eph_vertex(&psi_k, &dv, &psi_k).unwrap();
+
+    // The -k vertex from the TR image (no re-solve at -k).
+    let theta_psi = b.apply_symmetry(&psi_k, -1, 0.0, k, true, 0).unwrap();
+    let g_mk_tr = b.eph_vertex(&theta_psi, &dv, &theta_psi).unwrap();
+
+    // Oracle: actually solve at -k.
+    let hmk = glide_h(&mut b, "Hmk_fold", -k, nmax, 1.0, 1.5);
+    let (psi_mk, _) = b.eig_state(&hmk, 0).unwrap();
+    let g_mk_brute = b.eph_vertex(&psi_mk, &dv, &psi_mk).unwrap();
+
+    let (mk_tr, mk_brute, k_mag) =
+        (b.value_of(&g_mk_tr).norm, b.value_of(&g_mk_brute).norm, b.value_of(&gk).norm);
+    assert!((mk_tr - mk_brute).abs() < 1e-7, "TR image must give the -k vertex: {mk_tr} vs {mk_brute}");
+    assert!((mk_tr - k_mag).abs() < 1e-7, "intraband vertex is TR-even: |g_-k|={mk_tr} == |g_k|={k_mag}");
+
+    // Phase-5: weighted IBZ sum (rep k, weight 2 for the {k,-k} star) == full sum, using
+    // the TR image for the -k term.
+    let ibz = b.weighted_reduce(&[(2.0, gk)]).unwrap();
+    let full = b.weighted_reduce(&[(1.0, gk), (1.0, g_mk_tr)]).unwrap();
+    let diff = b.axpy((-1.0, 0.0), &ibz, &full).unwrap();
+    assert!(b.value_of(&diff).norm < 1e-7, "TR-folded IBZ sum must equal the full {{k,-k}} sum");
 }
